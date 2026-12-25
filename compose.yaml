@@ -1,0 +1,92 @@
+# Local demo only: plain HTTP on loopback, and secrets generated on first run.
+#
+# The issuer and resource URLs must be the same for your browser, the agent and
+# the servers. The app containers therefore share one network namespace, so
+# "localhost" means the same thing to all of them.
+services:
+  setup:
+    build: .
+    image: revokebound:local
+    user: "0"
+    command: ["/demo-setup", "/secrets"]
+    network_mode: none
+    volumes:
+      - secrets-postgres:/secrets/postgres
+      - secrets-authserver:/secrets/authserver
+      - secrets-notes:/secrets/notes
+      - secrets-agent:/secrets/agent
+      - secrets-user:/secrets/user
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets-db/superuser_password
+    volumes:
+      - secrets-postgres:/run/secrets-db:ro
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+      - data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the server used during initialisation is socket-only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 60
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+  authserver:
+    image: revokebound:local
+    command: ["/authserver"]
+    environment:
+      LISTEN_ADDR: ":9400"
+      CONFIG_FILE: /run/secrets-app/config.json
+      DATABASE_URL_FILE: /run/secrets-app/database_url
+      KEY_ENCRYPTION_KEY_FILE: /run/secrets-app/key_encryption_key
+    volumes: ["secrets-authserver:/run/secrets-app:ro"]
+    ports: # for every container sharing this network namespace
+      - "127.0.0.1:9400:9400" # authorization server
+      - "127.0.0.1:9401:9401" # notes MCP server
+      - "127.0.0.1:9402:9402" # agent callback
+    read_only: true
+    cap_drop: [ALL]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  notes:
+    image: revokebound:local
+    command: ["/notes-mcp"]
+    network_mode: service:authserver
+    environment:
+      LISTEN_ADDR: ":9401"
+      ISSUER: http://localhost:9400
+      RESOURCE: http://localhost:9401/mcp
+      DATABASE_URL_FILE: /run/secrets-app/database_url
+      SEED_OWNER: user-alice
+    volumes: ["secrets-notes:/run/secrets-app:ro"]
+    read_only: true
+    cap_drop: [ALL]
+    depends_on:
+      postgres: { condition: service_healthy }
+      authserver: { condition: service_started }
+
+  demo:
+    image: revokebound:local
+    profiles: [demo]
+    entrypoint: ["/demo"]
+    network_mode: service:authserver
+    environment:
+      RESOURCE: http://localhost:9401/mcp
+      AGENT_KEY_FILE: /run/secrets-agent/assistant.jwk
+      USER_PASSWORD_FILE: /run/secrets-user/password # used by the scripted user only
+    volumes:
+      - secrets-agent:/run/secrets-agent:ro
+      - secrets-user:/run/secrets-user:ro
+    read_only: true
+    cap_drop: [ALL]
+
+volumes:
+  data:
+  secrets-postgres:
+  secrets-authserver:
+  secrets-notes:
+  secrets-agent:
+  secrets-user:

@@ -25,3 +25,20 @@ lint:
 
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+.PHONY: demo demo-browser demo-down
+
+## Build and start everything, then play the scenario with a scripted user.
+demo:
+	docker compose up --build --detach --wait authserver notes
+	docker compose run --rm demo
+
+## The same, but you log in and decide in your own browser.
+demo-browser:
+	docker compose up --build --detach --wait authserver notes
+	@echo "Password for alice: $$(docker compose run --rm demo password)"
+	docker compose run --rm demo browser
+
+## Stop the demo and delete its data and generated secrets.
+demo-down:
+	docker compose --profile demo down --volumes
