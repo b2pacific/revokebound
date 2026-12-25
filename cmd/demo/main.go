@@ -146,7 +146,51 @@ func scenario(ctx context.Context, browser bool) error {
 	fmt.Println("  created")
 
 	step("A thief copies the assistant's token: refused, because it lacks the DPoP key")
-	return replay(ctx, resource, tok.AccessToken)
+	if err := replay(ctx, resource, tok.AccessToken); err != nil {
+		return err
+	}
+
+	step("The assistant starts a digest, which takes three seconds. The user revokes it halfway")
+	digest := make(chan error, 1)
+	go func() {
+		res, err := main.CallTool(ctx, &mcp.CallToolParams{Name: "write_digest", Arguments: map[string]any{}})
+		if err == nil {
+			err = toolError(res)
+		}
+		digest <- err
+	}()
+	time.Sleep(time.Second)
+	status, err := revoke(ctx, server.Auth.Issuer, browser)
+	if err != nil {
+		return err
+	}
+	fmt.Println("  the user's page says:", status)
+	err = <-digest
+	if err == nil {
+		return errors.New("the digest was saved after the revocation")
+	}
+	fmt.Println("  the digest tool said:", err)
+
+	step("Both agents try again: refused, although the user revoked only the assistant")
+	for name, session := range map[string]*mcp.ClientSession{"assistant": main, "helper": sub} {
+		if err := list(ctx, session); err == nil {
+			return fmt.Errorf("the %s still has access", name)
+		} else {
+			fmt.Printf("  %s: %v\n", name, err)
+		}
+	}
+	return nil
+}
+
+func revoke(ctx context.Context, issuer string, browser bool) (string, error) {
+	pw, err := service.Secret("USER_PASSWORD_FILE")
+	if err != nil {
+		return "", err
+	}
+	if browser {
+		fmt.Printf("  (scripted here, because of the timing; you can do the same at %s/grants)\n", issuer)
+	}
+	return (&agent.ScriptedUser{Username: "alice", Password: pw}).Revoke(ctx, issuer, "Demo Assistant")
 }
 
 func list(ctx context.Context, session *mcp.ClientSession) error {
