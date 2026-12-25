@@ -35,7 +35,7 @@ type issuer struct {
 	down    atomic.Bool
 }
 
-func newIssuer(t *testing.T) *issuer {
+func newIssuer(t testing.TB) *issuer {
 	t.Helper()
 	is := &issuer{key: newKey(t)}
 	is.jwks = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -52,7 +52,7 @@ func newIssuer(t *testing.T) *issuer {
 	return is
 }
 
-func newKey(t *testing.T) *ecdsa.PrivateKey {
+func newKey(t testing.TB) *ecdsa.PrivateKey {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -61,7 +61,7 @@ func newKey(t *testing.T) *ecdsa.PrivateKey {
 	return k
 }
 
-func (is *issuer) verifier(t *testing.T, now func() time.Time) *Verifier {
+func (is *issuer) verifier(t testing.TB, now func() time.Time) *Verifier {
 	t.Helper()
 	v, err := NewVerifier(Config{Issuer: testIssuer, Resource: testResource, JWKSURL: is.jwks.URL, Now: now})
 	if err != nil {
@@ -78,7 +78,7 @@ func validClaims() token.Claims {
 	}
 }
 
-func sign(t *testing.T, alg jose.SignatureAlgorithm, key any, kid, typ string, claims any) string {
+func sign(t testing.TB, alg jose.SignatureAlgorithm, key any, kid, typ string, claims any) string {
 	t.Helper()
 	opts := (&jose.SignerOptions{}).WithType(jose.ContentType(typ)).WithHeader("kid", kid)
 	s, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, opts)

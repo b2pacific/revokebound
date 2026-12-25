@@ -34,17 +34,17 @@ import (
 const callback = "http://127.0.0.1:9402/callback"
 
 type system struct {
-	t      *testing.T
+	t      testing.TB
 	notes  string        // resource identifier
 	db     *pgxpool.Pool // the notes database
-	auth   *pgxpool.Pool // the authorization server\'s database
+	auth   *pgxpool.Pool // the authorization server's database
 	as     *authserver.Server
 	outbox *audit.Outbox
 	agent  *agent.Client // the user's assistant
 	sub    *agent.Client // a helper the assistant may delegate reading to
 }
 
-func newKey(t *testing.T, id string) jose.JSONWebKey {
+func newKey(t testing.TB, id string) jose.JSONWebKey {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -56,6 +56,11 @@ func newKey(t *testing.T, id string) jose.JSONWebKey {
 func start(t *testing.T) *system {
 	t.Helper()
 	t.Parallel()
+	return newSystem(t)
+}
+
+func newSystem(t testing.TB) *system {
+	t.Helper()
 	ctx := context.Background()
 	log := slog.New(slog.DiscardHandler)
 
