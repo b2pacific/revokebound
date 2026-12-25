@@ -231,6 +231,33 @@ func (c *Client) Refresh(ctx context.Context, server *Server, t *Token) (*Token,
 	return next, nil
 }
 
+// Revoke gives up the grant behind a token (RFC 7009), with everything delegated
+// from it. An agent should do this when it has finished.
+func (c *Client) Revoke(ctx context.Context, server *Server, t *Token) error {
+	raw := t.RefreshToken // still valid when the access token has expired
+	if raw == "" {
+		raw = t.AccessToken
+	}
+	form := url.Values{"token": {raw}}
+	if err := assertion.AddTo(form, c.ID, c.Key, server.Auth.Issuer, time.Now()); err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.Auth.RevocationEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("revocation refused: status %d", resp.StatusCode)
+	}
+	return nil
+}
+
 // Connect opens an MCP session that presents the token on every request and
 // refreshes it when it is about to expire.
 func (c *Client) Connect(ctx context.Context, server *Server, t *Token) (*mcp.ClientSession, error) {
@@ -303,7 +330,7 @@ func (e *MissingScopeError) Error() string {
 	return fmt.Sprintf("the user has not granted the permission %q, which this tool needs", e.Scope)
 }
 
-func missingScope(resp *http.Response) error {
+func missingScope(resp *http.Response) *MissingScopeError {
 	if resp.StatusCode != http.StatusForbidden {
 		return nil
 	}

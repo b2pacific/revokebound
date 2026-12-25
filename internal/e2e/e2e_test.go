@@ -310,3 +310,49 @@ func TestSubAgentGetsOnlyWhatItWasGiven(t *testing.T) {
 		t.Error("the hand-off token worked at the MCP server for another agent")
 	}
 }
+
+func TestAgentGivesUpItsGrant(t *testing.T) {
+	for name, forget := range map[string]func(*agent.Token){
+		"with its refresh token": func(tok *agent.Token) { tok.AccessToken = "" },
+		"with its access token":  func(tok *agent.Token) { tok.RefreshToken = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t)
+			ctx := t.Context()
+			server, tok, err := s.authorize(&agent.ScriptedUser{Username: "alice", Password: "pw", Approve: true}, notes.ScopeRead)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := s.agent.Connect(ctx, server, tok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+			s.list(session)
+			part := *tok
+			forget(&part)
+			if err := s.agent.Revoke(ctx, server, &part); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_notes", Arguments: map[string]any{}}); err == nil {
+				t.Error("the token still works")
+			}
+			if _, err := s.agent.Refresh(ctx, server, tok); err == nil {
+				t.Error("the refresh token still works")
+			}
+		})
+	}
+}
+
+func TestAgentLearnsThatRevocationFailed(t *testing.T) {
+	s := start(t)
+	server, tok, err := s.authorize(&agent.ScriptedUser{Username: "alice", Password: "pw", Approve: true}, notes.ScopeRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	impostor := *s.agent
+	impostor.Key = newKey(t, "assistant-1")
+	if err := impostor.Revoke(t.Context(), server, tok); err == nil {
+		t.Error("no error for a refused revocation")
+	}
+}

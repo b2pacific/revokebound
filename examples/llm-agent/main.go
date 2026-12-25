@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -35,18 +37,22 @@ func main() {
 	write := flag.Bool("write", false, "let the agent create notes too")
 	stdio := flag.Bool("stdio", false, "be an MCP server on stdin and stdout")
 	flag.Parse()
-	err := run(context.Background(), *write, *stdio)
+	// Docker and Claude Code may stop us with a signal. Still give up the grant.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, *write, *stdio)
+	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "llm-agent:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, write, stdio bool) error {
-	session, err := connect(ctx, write)
+func run(ctx context.Context, write, stdio bool) (err error) {
+	session, revoke, err := connect(ctx, write)
 	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, revoke()) }()
 	defer func() { _ = session.Close() }()
 	if stdio {
 		return bridge(ctx, session, &mcp.StdioTransport{}) // until the client leaves
@@ -57,29 +63,29 @@ func run(ctx context.Context, write, stdio bool) error {
 }
 
 // connect gets a grant from the scripted user and opens an MCP session with it.
-// The token stays in this process: the model never sees it.
-func connect(ctx context.Context, write bool) (*mcp.ClientSession, error) {
+// The token stays in this process: the model never sees it. Call revoke at the end.
+func connect(ctx context.Context, write bool) (session *mcp.ClientSession, revoke func() error, err error) {
 	resource, err := service.Env("RESOURCE")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	key, err := service.Key("AGENT_KEY_FILE")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	password, err := service.Secret("USER_PASSWORD_FILE")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	proofKey, err := agent.NewProofKey()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	client := &agent.Client{ID: "assistant", Key: key, ProofKey: proofKey, RedirectURI: redirectURI,
 		HTTP: &http.Client{Timeout: 10 * time.Second}}
 	server, err := client.Discover(ctx, resource)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	scopes := []string{notes.ScopeRead}
 	if write {
@@ -87,18 +93,26 @@ func connect(ctx context.Context, write bool) (*mcp.ClientSession, error) {
 	}
 	auth, err := client.Begin(server, scopes...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	params, err := (&agent.ScriptedUser{Username: "alice", Password: password, Approve: true}).Decide(ctx, auth.URL, redirectURI)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tok, err := client.Finish(ctx, auth, params)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	fmt.Fprintln(os.Stderr, "alice allowed:", tok.Scope) // stdout may carry MCP messages
-	return client.Connect(ctx, server, tok)
+	revoke = func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancel()
+		return client.Revoke(ctx, server, tok)
+	}
+	if session, err = client.Connect(ctx, server, tok); err != nil {
+		return nil, nil, errors.Join(err, revoke())
+	}
+	return session, revoke, nil
 }
 
 // converse offers the model every tool of the MCP server, also those the grant

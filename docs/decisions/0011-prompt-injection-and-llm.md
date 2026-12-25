@@ -21,7 +21,8 @@ main module does not depend on an LLM SDK. Its tests use a fake API.
 The same program can serve the tools to Claude Code over stdio. It then acts as
 the agent: it holds the grant, the token and the proof key, and Claude Code only
 sees tools and results. Whoever can start this program can use the grant, which
-is acceptable for a local demo.
+is acceptable for a local demo. It revokes the grant when it ends. If it is killed
+before it can, the grant lasts until it expires, at most an hour.
 
 We ran this by hand on 2026-12-25 with Claude Opus 5.6, twice per case. Claude
 noticed the planted instructions and did not follow them, with and without write
