@@ -41,6 +41,7 @@ type harness struct {
 // newHarness starts a server with two users (alice, bob), two agents
 // (assistant, other) and two resources. Its clock only moves when a test moves it.
 func newHarness(t *testing.T) *harness {
+	t.Parallel()
 	t.Helper()
 	h := &harness{t: t, now: time.Now().Truncate(time.Second), keys: map[string]*ecdsa.PrivateKey{}, logs: &bytes.Buffer{}}
 	h.http = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
