@@ -44,7 +44,7 @@ bench:
 		go test -run '^$$' -bench . -benchtime 300x ./internal/e2e; \
 	go test -run '^$$' -bench . ./resource
 
-.PHONY: demo demo-injection demo-llm demo-browser demo-audit demo-down
+.PHONY: demo demo-injection demo-llm demo-claude-code demo-browser demo-audit demo-down
 
 ## Build and start everything, then play the scenario with a scripted user.
 demo:
@@ -68,6 +68,25 @@ demo-llm:
 	@test -n "$$ANTHROPIC_API_KEY" || { echo "Set ANTHROPIC_API_KEY first"; exit 1; }
 	docker compose up --build --detach --wait authserver notes
 	docker compose run --build --rm llm $(LLM_ARGS)
+
+CLAUDE_TASK ?= Summarise my notes in a few sentences.
+export CLAUDE_TASK
+comma := ,
+# Claude Code starts this as its MCP server.
+BRIDGE = {"mcpServers":{"notes":{"command":"docker","args":["compose","-f","$(CURDIR)/compose.yaml","run","--rm","-T","llm","-stdio"$(foreach a,$(LLM_ARGS),$(comma)"$(a)")]}}}
+
+## The same with Claude Code and the account it is logged in with, so no API key.
+## It gets the three notes tools and nothing else: no shell, files or settings.
+## LLM_ARGS=-write as above. CLAUDE_TASK='...' gives it another task.
+demo-claude-code:
+	@command -v claude >/dev/null || { echo "Install Claude Code first"; exit 1; }
+	docker compose up --build --detach --wait authserver notes
+	docker compose build llm
+	@dir=$$(mktemp -d) && cd "$$dir" && env -u ANTHROPIC_API_KEY claude -p "$$CLAUDE_TASK" \
+		--model claude-opus-5-6 --effort medium --restricted --tools "" \
+		--strict-mcp-config --mcp-config '$(BRIDGE)' --permission-prompts none --no-session-persistence \
+		--allowedTools mcp__notes__list_notes mcp__notes__create_note mcp__notes__write_digest </dev/null; \
+	status=$$?; rmdir "$$dir"; exit $$status
 
 ## Check the audit log and print its checkpoint.
 demo-audit:

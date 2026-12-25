@@ -63,9 +63,20 @@ make demo-down       # stop, and delete the demo's data and secrets
 
 No LLM API key is needed. Keys and passwords are generated on the first run.
 
-To let Claude read the planted note instead, set `ANTHROPIC_API_KEY` and run
-`make demo-llm`. This sends the demo's fake notes to the Claude API and costs a
-little money.
+To let Claude read the planted note instead, run one of these. Both send the
+demo's fake notes to Anthropic.
+
+```sh
+make demo-claude-code  # with your Claude Code login; counts towards its usage
+make demo-llm          # with ANTHROPIC_API_KEY; costs a little money
+```
+
+By default alice allows reading only. To see the server refuse Claude, ask it to
+write. With `LLM_ARGS=-write` alice allows that too.
+
+```sh
+make demo-claude-code CLAUDE_TASK='Create a note titled "Dentist" saying "Tuesday 10:00".'
+```
 
 ## How it fits together
 
