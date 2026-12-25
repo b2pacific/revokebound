@@ -70,7 +70,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // safeNext allows /authorize only
 }
 
 // safeNext allows a return to the authorization endpoint only, so that login
@@ -105,7 +105,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID str
 	if err := s.audit(r.Context(), s.pool, auditEvent{event: "login.succeeded", userID: userID}); err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is off only for a loopback issuer
 		Name: s.cookieName(), Value: secret, Path: "/", MaxAge: int(sessionTTL.Seconds()),
 		HttpOnly: true, Secure: s.https(), SameSite: http.SameSiteLaxMode,
 	})
@@ -136,13 +136,13 @@ type session struct {
 func (s *Server) currentSession(r *http.Request) (*session, error) {
 	cookie, err := r.Cookie(s.cookieName())
 	if err != nil {
-		return nil, nil //nolint:nilerr,nilnil // no cookie means no session
+		return nil, nil // no cookie means no session
 	}
 	ses := &session{hash: hashSecret(cookie.Value)}
 	err = s.pool.QueryRow(r.Context(), `SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.expires_at > $2`, ses.hash, s.now()).Scan(&ses.userID, &ses.username)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil //nolint:nilnil // an unknown or expired session is no session
+		return nil, nil // an unknown or expired session is no session
 	}
 	return ses, err
 }

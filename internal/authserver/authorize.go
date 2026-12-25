@@ -209,5 +209,5 @@ func (s *Server) redirectBack(w http.ResponseWriter, r *http.Request, redirectUR
 		params.Del("state")
 	}
 	// Registered URIs have no query, so appending one is safe.
-	http.Redirect(w, r, redirectURI+"?"+params.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, redirectURI+"?"+params.Encode(), http.StatusSeeOther) //nolint:gosec // registered URIs only
 }

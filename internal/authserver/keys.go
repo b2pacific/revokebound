@@ -120,7 +120,7 @@ func sealKey(key jose.JSONWebKey, kek []byte) (string, error) {
 
 func openKey(sealed string, kek []byte) (jose.JSONWebKey, error) {
 	var key jose.JSONWebKey
-	jwe, err := jose.ParseEncrypted(sealed, []jose.KeyAlgorithm{jose.A256GCMKW}, []jose.ContentEncryption{jose.A256GCM})
+	jwe, err := jose.ParseEncryptedCompact(sealed, []jose.KeyAlgorithm{jose.A256GCMKW}, []jose.ContentEncryption{jose.A256GCM})
 	if err != nil {
 		return key, err
 	}
