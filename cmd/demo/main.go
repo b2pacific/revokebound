@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -119,6 +120,34 @@ func scenario(ctx context.Context, browser bool) error {
 		return errors.New("the server allowed a call outside the grant")
 	}
 	fmt.Println("  server said:", err)
+
+	step("A thief copies the access token and tries it: refused, because it lacks the agent's DPoP key")
+	return replay(ctx, resource, tok.AccessToken)
+}
+
+// replay presents the token the way a thief would have to: without the key.
+func replay(ctx context.Context, resource, raw string) error {
+	for _, scheme := range []string{"Bearer", "DPoP"} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, resource, strings.NewReader("{}"))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", scheme+" "+raw)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return err
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+		_ = resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode != http.StatusUnauthorized {
+			return fmt.Errorf("a stolen token gave status %d", resp.StatusCode)
+		}
+		fmt.Printf("  as %s: %d %s", scheme, resp.StatusCode, body)
+	}
 	return nil
 }
 
