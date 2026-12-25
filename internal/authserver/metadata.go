@@ -31,12 +31,15 @@ func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 			IntrospectionEndpoint: s.cfg.Issuer + "/introspect",
 			IntrospectionEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
 			IntrospectionEndpointAuthSigningAlgValuesSupported: []string{"ES256"},
-			ResponseTypesSupported:                             []string{"code"},
-			GrantTypesSupported:                                []string{"authorization_code", "refresh_token", exchangeGrantType},
-			CodeChallengeMethodsSupported:                      []string{"S256"},
-			TokenEndpointAuthMethodsSupported:                  []string{"private_key_jwt"},
-			TokenEndpointAuthSigningAlgValuesSupported:         []string{"ES256"},
-			AuthorizationResponseIssParameterSupported:         true,
+			RevocationEndpoint:                              s.cfg.Issuer + "/revoke",
+			RevocationEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
+			RevocationEndpointAuthSigningAlgValuesSupported: []string{"ES256"},
+			ResponseTypesSupported:                          []string{"code"},
+			GrantTypesSupported:                             []string{"authorization_code", "refresh_token", exchangeGrantType},
+			CodeChallengeMethodsSupported:                   []string{"S256"},
+			TokenEndpointAuthMethodsSupported:               []string{"private_key_jwt"},
+			TokenEndpointAuthSigningAlgValuesSupported:      []string{"ES256"},
+			AuthorizationResponseIssParameterSupported:      true,
 		}}
 	writeJSON(w, http.StatusOK, meta)
 }

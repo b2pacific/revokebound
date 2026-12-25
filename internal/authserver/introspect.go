@@ -18,6 +18,9 @@ type introspection struct {
 	Active bool `json:"active"`
 	*token.Claims
 	TokenType string `json:"token_type,omitempty"`
+	// Lineage is our own extension: the grants the token depends on. The MCP
+	// server uses it to connect a running call to a later revocation.
+	Lineage []string `json:"revokebound_lineage,omitempty"`
 }
 
 // introspect tells an MCP server whether a token is usable right now. Unlike
@@ -52,16 +55,17 @@ func (s *Server) tokenState(ctx context.Context, res *Resource, raw string) (int
 		return introspection{}, err
 	}
 	var live bool
-	err = s.pool.QueryRow(ctx, `SELECT bool_and(line.revoked_at IS NULL AND line.expires_at > $2)
+	var lineage []string
+	err = s.pool.QueryRow(ctx, `SELECT bool_and(line.revoked_at IS NULL AND line.expires_at > $2), g.lineage::text[]
 		FROM access_tokens t JOIN grants g ON g.id = t.grant_id JOIN grants line ON line.id = ANY(g.lineage)
-		WHERE t.jti = $1 GROUP BY t.jti`, c.ID, s.now()).Scan(&live)
+		WHERE t.jti = $1 GROUP BY g.id`, c.ID, s.now()).Scan(&live, &lineage)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return introspection{}, nil
 	}
 	if err != nil || !live {
 		return introspection{}, err
 	}
-	out := introspection{Active: true, Claims: c, TokenType: "Bearer"}
+	out := introspection{Active: true, Claims: c, TokenType: "Bearer", Lineage: lineage}
 	if c.Confirmation != nil {
 		out.TokenType = "DPoP"
 	}

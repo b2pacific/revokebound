@@ -8,3 +8,9 @@ button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
 .changes { font-weight: 600; }
 .note { font-size: .9rem; opacity: .8; }
 .error { border-left: 4px solid #c33; padding-left: .75rem; }
+h2 { font-size: 1.1rem; margin: 0; }
+.grant { border: 1px solid #8888; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
+.ended { opacity: .75; }
+.depth-1 { margin-left: 1.5rem; }
+.depth-2 { margin-left: 3rem; }
+.depth-3 { margin-left: 4.5rem; }

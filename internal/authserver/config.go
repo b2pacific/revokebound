@@ -31,6 +31,9 @@ type Resource struct {
 	// Keys are the public keys the server authenticates with when it asks about
 	// tokens.
 	Keys jose.JSONWebKeySet `json:"jwks"`
+	// EventsURL receives signed revocation events. Without it, a call that is
+	// already running can still make changes until revocation.CallLimit.
+	EventsURL string `json:"events_url,omitempty"`
 	// AllowBearer lets agents without DPoP use this resource. Their tokens work
 	// for anyone who steals them, so it is off unless a client needs it.
 	AllowBearer bool `json:"allow_bearer,omitempty"`
@@ -84,6 +87,11 @@ func (c *Config) validate() error {
 	for _, r := range c.Resources {
 		if err := checkURL(r.ID); err != nil {
 			errs = append(errs, fmt.Errorf("resource %q: %w", r.ID, err))
+		}
+		if r.EventsURL != "" {
+			if err := checkURL(r.EventsURL); err != nil {
+				errs = append(errs, fmt.Errorf("resource %q: events URL: %w", r.ID, err))
+			}
 		}
 		if !publicKeys(r.Keys) {
 			errs = append(errs, fmt.Errorf("resource %q: jwks must hold valid public keys only", r.ID))

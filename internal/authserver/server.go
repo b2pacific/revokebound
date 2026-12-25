@@ -84,6 +84,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /consent", s.form(s.consent))
 	mux.HandleFunc("POST /token", s.form(s.tokenEndpoint))
 	mux.HandleFunc("POST /introspect", s.form(s.introspect))
+	mux.HandleFunc("POST /revoke", s.form(s.revokeEndpoint))
+	mux.HandleFunc("GET /grants", s.grantsPage)
+	mux.HandleFunc("POST /grants", s.form(s.revokeFromPage))
 	mux.HandleFunc("GET /jwks.json", s.jwks)
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.metadata)
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -137,6 +140,7 @@ func (s *Server) Purge(ctx context.Context) error {
 		"DELETE FROM login_attempts WHERE window_ends < $1",
 		"DELETE FROM sessions WHERE expires_at < $1",
 		"DELETE FROM refresh_tokens r USING grants g WHERE g.id = r.grant_id AND g.expires_at < $1",
+		`DELETE FROM revocation_events WHERE revoked_at < $1::timestamptz - interval '1 day'`,
 		// Used codes are kept while their grant lives, so that reuse is detected.
 		`DELETE FROM authorization_codes c USING grants g
 			WHERE g.id = c.grant_id AND c.expires_at < $1 AND g.expires_at < $1`,

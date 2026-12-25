@@ -30,8 +30,9 @@ const KeyEncryptionKeySize = 32
 // signer signs access tokens with a key stored encrypted in PostgreSQL, so a
 // database dump alone does not let anyone mint tokens.
 type signer struct {
-	signer jose.Signer
-	public jose.JSONWebKeySet
+	private jose.JSONWebKey // private
+	signer  jose.Signer
+	public  jose.JSONWebKeySet
 }
 
 func loadSigner(ctx context.Context, pool *pgxpool.Pool, kek []byte, now time.Time) (*signer, error) {
@@ -73,7 +74,7 @@ func newSigner(key jose.JSONWebKey) (*signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &signer{signer: js, public: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key.Public()}}}, nil
+	return &signer{private: key, signer: js, public: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key.Public()}}}, nil
 }
 
 func createKey(ctx context.Context, tx pgx.Tx, kek []byte, now time.Time) (jose.JSONWebKey, error) {

@@ -119,11 +119,7 @@ func (s *Server) exchangeCode(ctx context.Context, client *Client, form url.Valu
 		}
 		if consumedAt != nil {
 			refusal = errCode
-			if _, err := tx.Exec(ctx, "UPDATE grants SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", g.id, s.now()); err != nil {
-				return err
-			}
-			return s.audit(ctx, tx, auditEvent{event: "grant.revoked", userID: g.userID, clientID: client.ID, grantID: g.id,
-				detail: map[string]any{"reason": "authorization code reused"}})
+			return s.revoke(ctx, tx, &g, "authorization code reused")
 		}
 		// One attempt per code: a wrong verifier means the code was injected.
 		if _, err := tx.Exec(ctx, "UPDATE authorization_codes SET consumed_at = $2 WHERE code_hash = $1", hash, s.now()); err != nil {

@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"time"
 )
 
 //go:embed pages/*.html pages/style.css
@@ -35,6 +36,20 @@ type consentView struct {
 	Scopes       []*Scope
 	Delegates    []string // names of agents that may receive part of this
 	Minutes      int
+}
+
+type grantView struct {
+	ID, Agent, Via, Resource string
+	Scopes                   []string
+	Depth                    int
+	Active                   bool
+	Expires                  time.Time
+	Revoked                  *revokedView // set on the grant the user revoked
+}
+
+type revokedView struct {
+	Confirmed time.Time // zero until the MCP server has confirmed
+	Latest    time.Time // when running calls end even without confirmation
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page string, data any) {

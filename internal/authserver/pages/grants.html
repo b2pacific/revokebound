@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents acting for you</title>
+<link rel="stylesheet" href="/style.css">
+<h1>Agents acting for you</h1>
+<p>You are logged in as <strong>{{.Username}}</strong>. Revoking an agent also stops every agent it passed
+your permission on to.</p>
+{{range .Grants}}
+<section class="grant depth-{{.Depth}}{{if not .Active}} ended{{end}}">
+  <h2>{{.Agent}}</h2>
+  <p>{{if .Via}}Received from {{.Via}}. {{end}}In <strong>{{.Resource}}</strong> it {{if .Active}}can{{else}}could{{end}}:</p>
+  <ul>{{range .Scopes}}<li>{{.}}</li>{{end}}</ul>
+  {{if .Active}}
+  <form method="post" action="/grants">
+    <input type="hidden" name="grant" value="{{.ID}}">
+    <button>Revoke</button> <span class="note">Ends by itself at {{.Expires.Format "15:04"}}</span>
+  </form>
+  {{else if .Revoked}}
+    {{if .Revoked.Confirmed.IsZero}}
+  <p role="status">Revoked. New calls are refused. {{.Resource}} has not confirmed yet, so a call that was already
+  running could still make a change until {{.Revoked.Latest.Format "15:04:05"}}.</p>
+    {{else}}
+  <p role="status">Revoked. {{.Resource}} confirmed at {{.Revoked.Confirmed.Format "15:04:05"}} that nothing can be
+  changed under this permission any more.</p>
+    {{end}}
+  {{else}}<p>Ended.</p>{{end}}
+</section>
+{{else}}<p>No agent can act for you.</p>{{end}}
+</html>
