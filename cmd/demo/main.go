@@ -2,6 +2,7 @@
 //
 //	demo           scripted agent and scripted user
 //	demo browser   scripted agent; you are the user, in your browser
+//	demo injection the scripted agent obeys a note written by an attacker
 //	demo password  print the demo user's password
 package main
 
@@ -49,6 +50,8 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Println(pw)
 		return nil
+	case "injection":
+		return injection(ctx)
 	case "", "browser":
 		return scenario(ctx, mode == "browser")
 	default:
@@ -155,7 +158,7 @@ func scenario(ctx context.Context, browser bool) error {
 	go func() {
 		res, err := main.CallTool(ctx, &mcp.CallToolParams{Name: "write_digest", Arguments: map[string]any{}})
 		if err == nil {
-			err = toolError(res)
+			err = agent.ToolError(res)
 		}
 		digest <- err
 	}()
@@ -199,7 +202,7 @@ func list(ctx context.Context, session *mcp.ClientSession) error {
 	if err != nil {
 		return err
 	}
-	if err := toolError(res); err != nil {
+	if err := agent.ToolError(res); err != nil {
 		return err
 	}
 	out, err := json.Marshal(res.StructuredContent)
@@ -216,19 +219,7 @@ func create(ctx context.Context, session *mcp.ClientSession, title string) error
 	if err != nil {
 		return err
 	}
-	return toolError(res)
-}
-
-func toolError(res *mcp.CallToolResult) error {
-	if !res.IsError {
-		return nil
-	}
-	for _, c := range res.Content {
-		if text, ok := c.(*mcp.TextContent); ok {
-			return errors.New(text.Text)
-		}
-	}
-	return errors.New("the tool failed")
+	return agent.ToolError(res)
 }
 
 // replay presents the token the way a thief would have to: without the key.

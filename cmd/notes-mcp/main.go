@@ -46,6 +46,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err := notes.Seed(ctx, pool, owner); err != nil {
 			return err
 		}
+		if err := notes.SeedInjected(ctx, pool, owner); err != nil {
+			return err
+		}
 	}
 	key, err := service.Key("RESOURCE_KEY_FILE")
 	if err != nil {
