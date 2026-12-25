@@ -1,6 +1,6 @@
 # Threat model
 
-Covers the code as it is now (milestone 4). "Planned" means **not defended
+Covers the code as it is now (milestone 5). "Planned" means **not defended
 yet**.
 
 ## What we protect
@@ -26,7 +26,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Stolen refresh token | Needs the client's private key as well | Theft of both |
 | Stolen authorization code | PKCE, client authentication, 1-minute life, single use; reuse revokes the grant | Running reads can finish |
 | Replayed client assertion | Issuer-only audience, single use | Theft of the agent's private key |
-| Forged token | Fixed algorithm, type, issuer and key checks | Theft of the signing key together with its encryption key |
+| Forged token | Fixed algorithm, type, issuer and key checks; the authorization server must also know the token | Theft of the signing key allows false revocations |
 | Confused deputy | Exact audience match; tools take the user from the token | Bugs inside a tool |
 | Scope escalation | Limited by the client's ceiling, then by the user's choice; checked per tool | Scopes defined too broadly |
 | Consent phishing | Registered agents, exact redirect addresses, wording that is ours, session-bound requests | A user who approves without reading |
@@ -36,7 +36,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Compromised sub-agent | Holds only what it was handed, with its own identity and key; revocable on its own | Anything that narrower grant allows |
 | Agent delegating too widely | Only to agents on its list, shown at consent; never more than it holds | The agent chooses among them without asking again |
 | Late revocation | Every call asks the authorization server; no answer means no access | See "What revocation guarantees" |
-| Audit tampering | None; events are plain rows | Planned (5) |
+| Audit tampering | Append-only triggers, hash chain, checkpoints in the server log | Whoever controls the database can rewrite everything after the last checkpoint kept elsewhere |
 | Password guessing | bcrypt, 10 attempts per username in 15 minutes | A stranger can lock a user out for 15 minutes; one guess against many usernames is not limited |
 
 ## What revocation guarantees
@@ -59,5 +59,5 @@ This holds only for tools that make all their changes through `fence.Write`.
 - The demo uses plain HTTP on loopback. Any real deployment needs TLS.
 - On `localhost`, cookies are shared between ports, so other local services can
   receive the demo session cookie.
-- Tool refusals at the MCP server are not in the audit log yet.
-- A signing key cannot be rotated yet.
+- Requests refused before a valid token was seen are not in the audit log.
+- The key-encryption key is not rotated automatically.

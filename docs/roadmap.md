@@ -8,7 +8,7 @@ Each milestone leaves a working, tested system.
 | 2 | Binding: DPoP, introspection on every call, refresh tokens, attack tests | done |
 | 3 | Delegation: token exchange to a sub-agent, narrowing, visible chain | done |
 | 4 | Revocation: subtree revoke, write fence, race and lost-fence tests | done |
-| 5 | Audit and key rotation: hash chain, viewer, checkpoints, rotation | planned |
+| 5 | Audit and key rotation: hash chain, viewer, checkpoints, rotation | done |
 | 6 | Interoperability: Client ID Metadata Documents, external OIDC login | planned |
 | 7 | Evidence: injection demo, LLM agent, benchmarks, full README | planned |
 

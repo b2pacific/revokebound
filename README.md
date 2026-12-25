@@ -7,7 +7,7 @@ A user grants an agent narrow, short-lived authority to call tools on an MCP
 server. The agent can pass a smaller part of it to a sub-agent. Revoking
 stops the whole tree, including writes that are already running.
 
-> **Status: early development (milestone 4 of 7).** Not production-ready and not independently audited.
+> **Status: early development (milestone 5 of 7).** Not production-ready and not independently audited.
 
 ## What works today
 
@@ -20,6 +20,9 @@ stops the whole tree, including writes that are already running.
 - Delegation to sub-agents: always narrower or equal, with the full chain visible
 - Revocation on the user's own page: it ends every descendant, aborts running
   writes, and shows when the MCP server has confirmed
+- An audit log of consents, tokens, delegations and tool calls, in a hash chain,
+  with a page where users see what was done in their name
+- Signing key rotation
 - Per-tool enforcement on the MCP server; unclassified tools are refused
 
 The [roadmap](docs/roadmap.md) lists what comes next.
@@ -31,6 +34,7 @@ You need Docker with Compose, and ports 9400 to 9402 free.
 ```sh
 make demo          # a scripted agent and a scripted user
 make demo-browser  # you are the user: log in and decide in your browser
+make demo-audit    # check the audit log's hash chain
 make demo-down     # stop, and delete the demo's data and secrets
 ```
 
@@ -56,6 +60,7 @@ flowchart LR
 | `resource` | Middleware for protecting an MCP server |
 | `fence` | Stops running writes after a revocation |
 | `revocation` | The signed revocation event |
+| `audit` | Sends tool calls to the audit log |
 | `dpop` | DPoP proofs |
 | `token` | Access token claims and verification |
 | `internal/notes` | Demo MCP server with fake notes |

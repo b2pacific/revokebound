@@ -179,6 +179,7 @@ func scenario(ctx context.Context, browser bool) error {
 			fmt.Printf("  %s: %v\n", name, err)
 		}
 	}
+	fmt.Printf("\nWhat was done in the user's name: %s/activity\n", server.Auth.Issuer)
 	return nil
 }
 
