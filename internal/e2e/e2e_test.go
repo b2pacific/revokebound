@@ -1,0 +1,220 @@
+// Package e2e runs the whole system over real HTTP and PostgreSQL.
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/b2pacific/revokebound/internal/agent"
+	"github.com/b2pacific/revokebound/internal/authserver"
+	"github.com/b2pacific/revokebound/internal/db"
+	"github.com/b2pacific/revokebound/internal/notes"
+	"github.com/b2pacific/revokebound/internal/pgtest"
+	"github.com/b2pacific/revokebound/resource"
+)
+
+const callback = "http://127.0.0.1:9402/callback"
+
+type system struct {
+	t     *testing.T
+	notes string // resource identifier
+	agent *agent.Client
+}
+
+func start(t *testing.T) *system {
+	t.Helper()
+	t.Parallel()
+	ctx := context.Background()
+	log := slog.New(slog.DiscardHandler)
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwk := jose.JSONWebKey{Key: key, KeyID: "assistant-1", Algorithm: "ES256", Use: "sig"}
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The addresses must be known before the servers that use them are built.
+	asHTTP, notesHTTP := httptest.NewUnstartedServer(nil), httptest.NewUnstartedServer(nil)
+	issuer := "http://" + asHTTP.Listener.Addr().String()
+	notesID := "http://" + notesHTTP.Listener.Addr().String() + "/mcp"
+
+	user := func(id, name string) authserver.User {
+		return authserver.User{ID: id, Username: name, PasswordHash: string(hash)}
+	}
+	as, err := authserver.New(ctx, authserver.Options{
+		DatabaseURL: pgtest.NewDatabase(t), KeyEncryptionKey: bytes.Repeat([]byte{1}, 32), Log: log,
+		Config: &authserver.Config{
+			Issuer: issuer,
+			Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Scopes: []authserver.Scope{
+				{Name: notes.ScopeRead, Description: "Read your notes"},
+				{Name: notes.ScopeWrite, Description: "Create notes", Writes: true}}}},
+			Clients: []authserver.Client{{ID: "assistant", Name: "Assistant", RedirectURIs: []string{callback},
+				Keys:    jose.JSONWebKeySet{Keys: []jose.JSONWebKey{jwk.Public()}},
+				Allowed: map[string][]string{notesID: {notes.ScopeRead, notes.ScopeWrite}}}},
+			Users: []authserver.User{user("user-alice", "alice"), user("user-bob", "bob")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(as.Close)
+	asHTTP.Config.Handler = as.Handler()
+	asHTTP.Start()
+	t.Cleanup(asHTTP.Close)
+
+	pool, err := db.Open(ctx, pgtest.NewDatabase(t), notes.Migrations())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := notes.Seed(ctx, pool, "user-alice"); err != nil {
+		t.Fatal(err)
+	}
+	v, err := resource.NewVerifier(resource.Config{Issuer: issuer, Resource: notesID, JWKSURL: issuer + "/jwks.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notesHTTP.Config.Handler, err = notes.Handler(pool, v, log); err != nil {
+		t.Fatal(err)
+	}
+	notesHTTP.Start()
+	t.Cleanup(notesHTTP.Close)
+
+	return &system{t: t, notes: notesID,
+		agent: &agent.Client{ID: "assistant", Key: jwk, RedirectURI: callback, HTTP: &http.Client{}}}
+}
+
+// authorize runs discovery, consent and the code exchange.
+func (s *system) authorize(user *agent.ScriptedUser, scopes ...string) (*agent.Server, *agent.Token, error) {
+	s.t.Helper()
+	ctx := s.t.Context()
+	server, err := s.agent.Discover(ctx, s.notes)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	a := s.agent.Begin(server, scopes...)
+	params, err := user.Decide(ctx, a.URL, callback)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	tok, err := s.agent.Finish(ctx, a, params)
+	return server, tok, err
+}
+
+func (s *system) connect(username string, keep []string, scopes ...string) *mcp.ClientSession {
+	s.t.Helper()
+	server, tok, err := s.authorize(&agent.ScriptedUser{Username: username, Password: "pw", Approve: true, Keep: keep}, scopes...)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	session, err := s.agent.Connect(s.t.Context(), server, tok)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func (s *system) list(session *mcp.ClientSession) []notes.Note {
+	s.t.Helper()
+	res, err := session.CallTool(s.t.Context(), &mcp.CallToolParams{Name: "list_notes", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		s.t.Fatalf("list_notes: %v %+v", err, res)
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var out struct{ Notes []notes.Note }
+	if err := json.Unmarshal(raw, &out); err != nil {
+		s.t.Fatal(err)
+	}
+	return out.Notes
+}
+
+func create(t *testing.T, session *mcp.ClientSession, title string) error {
+	t.Helper()
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "create_note", Arguments: map[string]any{"title": title, "body": "x"}})
+	if err == nil && res.IsError {
+		t.Fatalf("create_note failed: %+v", res.Content)
+	}
+	return err
+}
+
+func TestAgentActsWithinItsGrant(t *testing.T) {
+	s := start(t)
+	session := s.connect("alice", nil, notes.ScopeRead, notes.ScopeWrite)
+	if err := create(t, session, "From the agent"); err != nil {
+		t.Fatal(err)
+	}
+	got := s.list(session)
+	if len(got) != 3 || got[0].Title != "From the agent" || got[0].CreatedBy != "assistant" {
+		t.Errorf("notes = %+v", got)
+	}
+}
+
+func TestPermissionTheUserRemovedIsEnforced(t *testing.T) {
+	s := start(t)
+	session := s.connect("alice", []string{notes.ScopeRead}, notes.ScopeRead, notes.ScopeWrite)
+	if err := create(t, session, "Not allowed"); err == nil || !strings.Contains(err.Error(), "Forbidden") {
+		t.Errorf("err = %v, want a refusal", err)
+	}
+	if n := len(s.list(session)); n != 2 {
+		t.Errorf("%d notes, want the 2 seeded ones", n)
+	}
+}
+
+func TestUsersCannotSeeEachOthersNotes(t *testing.T) {
+	s := start(t)
+	if n := len(s.list(s.connect("bob", nil, notes.ScopeRead))); n != 0 {
+		t.Errorf("bob sees %d of alice's notes", n)
+	}
+}
+
+func TestDeniedAgentGetsNoToken(t *testing.T) {
+	s := start(t)
+	_, tok, err := s.authorize(&agent.ScriptedUser{Username: "alice", Password: "pw"}, notes.ScopeRead)
+	if !errors.Is(err, agent.ErrDenied) || tok != nil {
+		t.Errorf("token = %v, err = %v", tok, err)
+	}
+}
+
+func TestClientRejectsAResponseFromAnotherServer(t *testing.T) {
+	s := start(t)
+	server, err := s.agent.Discover(t.Context(), s.notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := s.agent.Begin(server, notes.ScopeRead)
+	user := &agent.ScriptedUser{Username: "alice", Password: "pw", Approve: true}
+	params, err := user.Decide(t.Context(), a.URL, callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string][2]string{"issuer": {"iss", "https://evil.example"}, "state": {"state", "other"}} {
+		old := params.Get(change[0])
+		params.Set(change[0], change[1])
+		if _, err := s.agent.Finish(t.Context(), a, params); err == nil {
+			t.Errorf("a response with another %s was accepted", name)
+		}
+		params.Set(change[0], old)
+	}
+}
