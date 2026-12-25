@@ -166,3 +166,12 @@ func (b *browser) login(username string) {
 		b.h.t.Fatalf("login: status %d, body %s", resp.StatusCode, body)
 	}
 }
+
+func newECKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}

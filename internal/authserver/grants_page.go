@@ -85,7 +85,7 @@ func (s *Server) clientName(id string) string {
 	if c := s.cfg.client(id); c != nil {
 		return c.Name
 	}
-	return id
+	return id // for an unregistered agent, its URL says more than its name
 }
 
 // revokeFromPage ends a grant at the user's request.

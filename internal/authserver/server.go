@@ -33,12 +33,13 @@ const (
 
 // Server is the authorization server.
 type Server struct {
-	cfg    *Config
-	pool   *pgxpool.Pool
-	keys   *keyring
-	proofs *dpop.Verifier
-	log    *slog.Logger
-	now    func() time.Time
+	cfg       *Config
+	pool      *pgxpool.Pool
+	keys      *keyring
+	proofs    *dpop.Verifier
+	documents *clientDocuments
+	log       *slog.Logger
+	now       func() time.Time
 }
 
 // Options configures New.
@@ -62,7 +63,7 @@ func New(ctx context.Context, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: opts.Config, pool: pool, log: opts.Log, now: opts.Now,
+	s := &Server{documents: newClientDocuments(opts.Now, publicAddr), cfg: opts.Config, pool: pool, log: opts.Log, now: opts.Now,
 		proofs: &dpop.Verifier{Replay: replay.Store{Pool: pool}, Now: opts.Now}}
 	if s.keys, err = newKeyring(ctx, pool, opts.KeyEncryptionKey, s.now); err == nil {
 		err = s.seedUsers(ctx)

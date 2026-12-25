@@ -34,9 +34,25 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// Until the client and its redirect URI are known to be genuine, errors stay
 	// on this page. Redirecting them would make this an open redirect.
-	client := s.cfg.client(q.Get("client_id"))
-	if client == nil || len(q["client_id"]) != 1 {
-		s.errorPage(w, r, http.StatusBadRequest, "The agent that sent you here is not registered.")
+	id := q.Get("client_id")
+	if len(q["client_id"]) != 1 {
+		s.errorPage(w, r, http.StatusBadRequest, "The request does not say which agent it is from.")
+		return
+	}
+	ses, err := s.currentSession(r)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	// Looking up an unregistered agent contacts its site. Only users may cause that.
+	if ses == nil && s.cfg.client(id) == nil && isDocumentURL(id) {
+		s.toLogin(w, r)
+		return
+	}
+	client, err := s.client(r.Context(), id)
+	if err != nil {
+		s.log.WarnContext(r.Context(), "client refused", "client", id, "error", err)
+		s.errorPage(w, r, http.StatusBadRequest, "The agent that sent you here is not registered, or its details could not be checked.")
 		return
 	}
 	redirectURI := q.Get("redirect_uri")
@@ -50,17 +66,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 			"error": {oerr.Code}, "error_description": {oerr.Description}, "state": {q.Get("state")}})
 		return
 	}
-	ses, err := s.currentSession(r)
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
 	if ses == nil {
-		next := url.Values{"next": {"/authorize?" + r.URL.RawQuery}}
-		http.Redirect(w, r, "/login?"+next.Encode(), http.StatusSeeOther)
+		s.toLogin(w, r)
 		return
 	}
-	id, hash := newSecret()
+	requestID, hash := newSecret()
 	if _, err := s.pool.Exec(r.Context(), `INSERT INTO authorization_requests
 		(id_hash, session_hash, client_id, redirect_uri, resource, scopes, state, code_challenge, dpop_jkt, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
@@ -74,7 +84,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	view := consentView{RequestID: id, Username: ses.username, Client: client, Resource: req.resource,
+	view := consentView{RequestID: requestID, Username: ses.username, Client: client, Resource: req.resource,
 		RedirectHost: target.Host, Minutes: int(grantTTL / time.Minute)}
 	for _, name := range req.scopes {
 		view.Scopes = append(view.Scopes, req.resource.scope(name))
@@ -86,6 +96,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Security-Policy", contentSecurityPolicy(target.Scheme+"://"+target.Host))
 	s.render(w, r, http.StatusOK, "consent", view)
+}
+
+func (s *Server) toLogin(w http.ResponseWriter, r *http.Request) {
+	next := url.Values{"next": {"/authorize?" + r.URL.RawQuery}}
+	http.Redirect(w, r, "/login?"+next.Encode(), http.StatusSeeOther)
 }
 
 func (s *Server) parseAuthRequest(q url.Values, client *Client) (*authRequest, *oauthError) {

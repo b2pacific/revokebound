@@ -5,6 +5,9 @@
 <title>Review a request</title>
 <link rel="stylesheet" href="/style.css">
 <h1>{{.Client.Name}} wants to act for you</h1>
+{{if .Client.Unregistered}}<p class="error" role="alert">This agent is not registered here. It calls itself
+"{{.Client.Name}}", and only <strong>{{.Client.Host}}</strong> vouches for that. Approve only if you were just
+using something from that site.</p>{{end}}
 <p>You are logged in as <strong>{{.Username}}</strong>. If you approve, this agent can do the
 following in <strong>{{.Resource.Name}}</strong> for the next {{.Minutes}} minutes:</p>
 <form method="post" action="/consent">

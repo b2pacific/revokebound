@@ -21,6 +21,9 @@ type Config struct {
 	Resources []Resource `json:"resources"`
 	Clients   []Client   `json:"clients"`
 	Users     []User     `json:"users"` // local login accounts
+	// UnregisteredScopes is the most that agents without registration may get,
+	// by resource ID. Empty means that such agents are refused.
+	UnregisteredScopes map[string][]string `json:"unregistered_scopes,omitempty"`
 }
 
 // Resource is an MCP server that accepts our tokens.
@@ -56,6 +59,8 @@ type Client struct {
 	Allowed      map[string][]string `json:"scopes"` // resource ID to the most it may ever get
 	// DelegatesTo lists the agents it may pass part of its authority to.
 	DelegatesTo []string `json:"delegates_to,omitempty"`
+	// Unregistered marks a client known only from its own metadata document.
+	Unregistered bool `json:"-"`
 }
 
 // User is a local login account.
@@ -122,16 +127,23 @@ func (c *Config) validate() error {
 				errs = append(errs, fmt.Errorf("client %q cannot delegate to %q", cl.ID, id))
 			}
 		}
-		for id, scopes := range cl.Allowed {
-			r := c.resource(id)
-			if r == nil {
-				errs = append(errs, fmt.Errorf("client %q: unknown resource %q", cl.ID, id))
-				continue
-			}
-			for _, s := range scopes {
-				if r.scope(s) == nil {
-					errs = append(errs, fmt.Errorf("client %q: resource %q has no scope %q", cl.ID, id, s))
-				}
+		errs = append(errs, c.checkScopes(fmt.Sprintf("client %q", cl.ID), cl.Allowed))
+	}
+	errs = append(errs, c.checkScopes("unregistered clients", c.UnregisteredScopes))
+	return errors.Join(errs...)
+}
+
+func (c *Config) checkScopes(who string, allowed map[string][]string) error {
+	var errs []error
+	for id, scopes := range allowed {
+		r := c.resource(id)
+		if r == nil {
+			errs = append(errs, fmt.Errorf("%s: unknown resource %q", who, id))
+			continue
+		}
+		for _, s := range scopes {
+			if r.scope(s) == nil {
+				errs = append(errs, fmt.Errorf("%s: resource %q has no scope %q", who, id, s))
 			}
 		}
 	}

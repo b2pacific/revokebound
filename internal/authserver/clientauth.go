@@ -24,9 +24,12 @@ var errClient = &oauthError{Status: http.StatusUnauthorized, Code: "invalid_clie
 
 // authenticateClient identifies the agent behind a request.
 func (s *Server) authenticateClient(ctx context.Context, form url.Values) (*Client, error) {
-	var client *Client
-	err := s.authenticate(ctx, form, func(id string) (jose.JSONWebKeySet, bool) {
-		if client = s.cfg.client(id); client == nil {
+	client, err := s.claimedClient(ctx, form.Get("client_assertion"))
+	if err != nil {
+		return nil, err
+	}
+	err = s.authenticate(ctx, form, func(id string) (jose.JSONWebKeySet, bool) {
+		if client == nil || client.ID != id {
 			return jose.JSONWebKeySet{}, false
 		}
 		return client.Keys, true
@@ -35,6 +38,39 @@ func (s *Server) authenticateClient(ctx context.Context, form url.Values) (*Clie
 		return nil, err
 	}
 	return client, nil
+}
+
+// claimedClient looks up the client an assertion says it is from, before that
+// is verified. An unregistered client is looked up on its site only if a user
+// has already approved it, so strangers cannot make this server send requests.
+func (s *Server) claimedClient(ctx context.Context, raw string) (*Client, error) {
+	parsed, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.ES256})
+	if err != nil {
+		return nil, nil // authenticate gives the reason
+	}
+	var claims jwt.Claims
+	if err := parsed.UnsafeClaimsWithoutVerification(&claims); err != nil {
+		return nil, nil
+	}
+	id := claims.Subject
+	if s.cfg.client(id) == nil {
+		var approved bool
+		if err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM grants WHERE client_id = $1 AND expires_at > $2)", id, s.now()).Scan(&approved); err != nil {
+			return nil, err
+		}
+		if !approved {
+			return nil, nil
+		}
+	}
+	client, err := s.client(ctx, id)
+	switch {
+	case errors.Is(err, errNoClient):
+		s.log.WarnContext(ctx, "client refused", "client", id, "error", err)
+		return nil, nil
+	case errors.Is(err, errClientUnavailable):
+		return nil, &oauthError{Status: http.StatusServiceUnavailable, Code: "temporarily_unavailable", Description: "client metadata cannot be fetched right now"}
+	}
+	return client, err
 }
 
 // authenticateResource identifies the MCP server behind a request. Its client
