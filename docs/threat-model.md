@@ -1,6 +1,6 @@
 # Threat model
 
-Covers the code as it is now (milestone 2). "Planned" means **not defended
+Covers the code as it is now (milestone 4). "Planned" means **not defended
 yet**.
 
 ## What we protect
@@ -24,7 +24,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Stolen access token | Bound to the agent's DPoP key, one audience, 5 minutes | Servers that set `AllowBearer` accept unbound tokens from anyone |
 | Captured DPoP proof | Single use, one minute, tied to the token, method and URL | The body is not signed; TLS must protect it |
 | Stolen refresh token | Needs the client's private key as well | Theft of both |
-| Stolen authorization code | PKCE, client authentication, 1-minute life, single use; reuse revokes the grant | A tool call already running finishes |
+| Stolen authorization code | PKCE, client authentication, 1-minute life, single use; reuse revokes the grant | Running reads can finish |
 | Replayed client assertion | Issuer-only audience, single use | Theft of the agent's private key |
 | Forged token | Fixed algorithm, type, issuer and key checks | Theft of the signing key together with its encryption key |
 | Confused deputy | Exact audience match; tools take the user from the token | Bugs inside a tool |
@@ -33,10 +33,25 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Clickjacking, cross-site requests | No framing, cross-origin posts refused | |
 | Malicious MCP server | Its tokens work nowhere else, and it lacks the agent's key | It can misuse what it receives |
 | Prompt injection | Permissions are enforced outside the model | **Anything harmful the granted scope allows** |
-| Compromised sub-agent | No delegation yet | Planned (3) |
-| Late revocation | Every call asks the authorization server; no answer means no access | A call that passed the check still finishes. Planned (4). Users have no revoke button yet |
+| Compromised sub-agent | Holds only what it was handed, with its own identity and key; revocable on its own | Anything that narrower grant allows |
+| Agent delegating too widely | Only to agents on its list, shown at consent; never more than it holds | The agent chooses among them without asking again |
+| Late revocation | Every call asks the authorization server; no answer means no access | See "What revocation guarantees" |
 | Audit tampering | None; events are plain rows | Planned (5) |
 | Password guessing | bcrypt, 10 attempts per username in 15 minutes | A stranger can lock a user out for 15 minutes; one guess against many usernames is not limited |
+
+## What revocation guarantees
+
+After a user revokes a grant, for it and everything delegated from it:
+
+| What | Stops |
+|---|---|
+| New tokens and new calls | When the revocation commits |
+| Changes by calls already running | When the MCP server confirms, normally within milliseconds; the page shows it |
+| The same, if the message never arrives | 10 seconds after the call began, enforced by PostgreSQL |
+| Data already read | Never. It cannot be taken back |
+| Effects outside the MCP server's database, such as an email | Not covered. Such a tool needs its own check just before it acts |
+
+This holds only for tools that make all their changes through `fence.Write`.
 
 ## Known limits
 

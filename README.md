@@ -4,11 +4,10 @@ OAuth-based delegation for AI agents, focused on one question: **after a user
 clicks "revoke", what stops, and when?**
 
 A user grants an agent narrow, short-lived authority to call tools on an MCP
-server. Later milestones let the agent pass a smaller part of it to a
-sub-agent, and make revocation stop the whole tree within a tested time bound.
+server. The agent can pass a smaller part of it to a sub-agent. Revoking
+stops the whole tree, including writes that are already running.
 
-> **Status: early development (milestone 2 of 7).** Users cannot revoke a grant
-> yet. Not production-ready and not independently audited.
+> **Status: early development (milestone 4 of 7).** Not production-ready and not independently audited.
 
 ## What works today
 
@@ -18,6 +17,9 @@ sub-agent, and make revocation stop the whole tree within a tested time bound.
 - Five-minute access tokens bound to the agent's key (DPoP), naming the user, the agent, the server and the scope
 - A live check with the authorization server on every MCP call
 - Refresh tokens that last as long as the grant
+- Delegation to sub-agents: always narrower or equal, with the full chain visible
+- Revocation on the user's own page: it ends every descendant, aborts running
+  writes, and shows when the MCP server has confirmed
 - Per-tool enforcement on the MCP server; unclassified tools are refused
 
 The [roadmap](docs/roadmap.md) lists what comes next.
@@ -43,6 +45,7 @@ flowchart LR
     AS -- access token --> Agent
     Agent -- tool call + token + proof --> MCP[Notes MCP server]
     MCP -- is this token active? --> AS
+    AS -- signed revocation event --> MCP
     AS --- AuthDB[(auth database)]
     MCP --- NotesDB[(notes database)]
 ```
@@ -51,6 +54,8 @@ flowchart LR
 |---|---|
 | `internal/authserver` | Login, consent, grants, tokens |
 | `resource` | Middleware for protecting an MCP server |
+| `fence` | Stops running writes after a revocation |
+| `revocation` | The signed revocation event |
 | `dpop` | DPoP proofs |
 | `token` | Access token claims and verification |
 | `internal/notes` | Demo MCP server with fake notes |
