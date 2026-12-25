@@ -7,40 +7,65 @@ A user grants an agent narrow, short-lived authority to call tools on an MCP
 server. The agent can pass a smaller part of it to a sub-agent. Revoking
 stops the whole tree, including writes that are already running.
 
-> **Status: early development (milestone 6 of 7).** Not production-ready and not independently audited.
+> **Not production-ready, and not independently audited.** This is a
+> demonstration of a design, tested on one machine.
 
-## What works today
+## The problem
 
-- Login and a plain-language consent page where the user can untick permissions
-- OAuth authorization code flow with PKCE, bound to one MCP server
-- Agents that prove their identity with a signed, single-use assertion
-- Five-minute access tokens bound to the agent's key (DPoP), naming the user, the agent, the server and the scope
-- A live check with the authorization server on every MCP call
-- Refresh tokens that last as long as the grant
-- Delegation to sub-agents: always narrower or equal, with the full chain visible
-- Revocation on the user's own page: it ends every descendant, aborts running
-  writes, and shows when the MCP server has confirmed
-- An audit log of consents, tokens, delegations and tool calls, in a hash chain,
-  with a page where users see what was done in their name
-- Signing key rotation
-- Optional: login through an OpenID Connect provider, and agents that publish
+Agents hold tokens, start slow work and pass authority on to other agents. In many
+systems, "revoke" only stops new tokens from being issued. A copied token
+works until it expires, a sub-agent keeps going, and a write that passed its check
+a second ago still lands.
+
+Here, the revocation page waits for the MCP server to confirm that **no call under
+that permission can change anything any more**. From `make demo`:
+
+```
+8. The assistant starts a digest, which takes three seconds. The user revokes it halfway
+  the user's page says: Revoked. Notes confirmed at 09:17:20 that nothing can be changed under this permission any more.
+  the digest tool said: access was revoked, so nothing was saved
+
+9. Both agents try again: refused, although the user revoked only the assistant
+```
+
+On a laptop that confirmation took 3 ms at the median, and 7 ms with eight calls
+writing non-stop ([method and caveats](docs/benchmarks.md)). If the message gets
+lost, a running write is cut off 10 seconds after its call began.
+
+## What it does
+
+- **Consent:** a plain-language page where the user can untick permissions
+- **Tokens:** OAuth code flow with PKCE; five-minute access tokens that name the
+  user, the agent, one MCP server and the scope, and are bound to the agent's key
+  (DPoP)
+- **Delegation:** a sub-agent gets the same authority or less, under its own
+  identity, with the whole chain visible
+- **Revocation:** ends every descendant and aborts running writes
+- **Enforcement:** permission checked per tool, with a live check on every call;
+  unclassified tools are refused
+- **Audit:** consents, tokens, delegations and tool calls in a hash chain, and a
+  page where users see what was done in their name
+- **Operations:** signing key rotation
+- **Optional:** login through an OpenID Connect provider, and agents that publish
   their own metadata instead of registering
-- Per-tool enforcement on the MCP server; unclassified tools are refused
-
-The [roadmap](docs/roadmap.md) lists what comes next.
 
 ## Quick start
 
 You need Docker with Compose, and ports 9400 to 9402 free.
 
 ```sh
-make demo          # a scripted agent and a scripted user
-make demo-browser  # you are the user: log in and decide in your browser
-make demo-audit    # check the audit log's hash chain
-make demo-down     # stop, and delete the demo's data and secrets
+make demo            # a scripted agent and a scripted user
+make demo-browser    # you are the user: log in and decide in your browser
+make demo-injection  # an agent that obeys instructions planted in a note
+make demo-audit      # check the audit log's hash chain
+make demo-down       # stop, and delete the demo's data and secrets
 ```
 
 No LLM API key is needed. Keys and passwords are generated on the first run.
+
+To let Claude read the planted note instead, set `ANTHROPIC_API_KEY` and run
+`make demo-llm`. This sends the demo's fake notes to the Claude API and costs a
+little money.
 
 ## How it fits together
 
@@ -67,13 +92,61 @@ flowchart LR
 | `token` | Access token claims and verification |
 | `internal/notes` | Demo MCP server with fake notes |
 | `internal/agent` | OAuth and MCP client used by the demo agent |
-| `internal/e2e` | Tests of the whole system |
+| `internal/e2e` | Tests of the whole system, and benchmarks |
+| `examples/llm-agent` | Optional agent driven by Claude, in its own module |
 
-## Security
+## Security model
 
-Read the [threat model](docs/threat-model.md) for what is defended, what is not
-yet, and what never will be. The [decision records](docs/decisions/) explain the
-main trade-offs.
+The authorization server is trusted. Agents, and the models driving them, are not:
+every limit is enforced by the authorization server or the MCP server.
+
+What it does **not** do:
+
+- **It does not prevent prompt injection.** A fooled agent can still do anything
+  its grant allows. `make demo-injection` shows both sides.
+- It cannot take back data that was already read.
+- It stops writes to the MCP server's own database, and only those made through
+  `fence.Write`. An email that was sent stays sent.
+- MCP calls stop when the authorization server is down.
+- Whoever controls the audit database can rewrite everything after the last
+  checkpoint that was stored elsewhere.
+
+The [threat model](docs/threat-model.md) has the full list, and the [decision
+records](docs/decisions/) explain the trade-offs.
+
+### Standard and custom parts
+
+Standard: OAuth 2.1 (draft), PKCE, resource indicators, token exchange (RFC 8693),
+DPoP (RFC 9449), introspection, protected resource metadata, MCP authorization
+2026-07-28. Based on drafts that may change: Client ID Metadata Documents, and the
+OAuth actor profile (`may_act` hand-off).
+
+**Custom, so other software will not understand it:**
+
+- the `delegate_to` parameter that starts a delegation
+- the `revokebound_lineage` member in introspection responses
+- the revocation event. Its format borrows from an individual draft,
+  `draft-nandakumar-oauth-delegation-revocation`. The meaning of the reply, "no
+  running call can still commit", is ours.
+
+## Similar projects
+
+Read on 2026-12-25, from their own documentation. We did not test them.
+
+| Project | What it is | Compared with this one |
+|---|---|---|
+| [AuthPlane](https://github.com/authplane/authserver) | Authorization server for MCP, in Go, AGPL-3.0 | Closest overall and far more complete: SDKs in five languages, admin UI, DPoP, delegation. **Look here first if you need something to use** |
+| [GrantFence](https://github.com/JJongyn/grantfence) | Broker in front of selected tools, experimental | Closest in aim: revokes a lineage and records whether effects were contained. Not an OAuth server |
+| [agent-auth](https://github.com/vicgamelo/agent-auth) | Identity and delegation for agents, MIT | Cascading revocation and a hash-chained log. Servers poll a revocation list; bearer tokens |
+| [theAuth](https://github.com/glincker/theauth) | Auth library that lives in your app, MIT | Delegation with cut-off, DPoP and MCP support among many other features |
+| [Authorizer](https://github.com/authorizerdev/authorizer) | General authentication server in Go | Token exchange between agents as one feature of many |
+
+Checking authority at the moment of commit is not a new idea either. See
+[Temporary Authority, Permanent Effects](https://arxiv.org/abs/2607.10487),
+[Root-Scoped Quiescence](https://arxiv.org/abs/2609.21284) and
+[Execution-Bound Authorization](https://arxiv.org/abs/2612.00103). What this
+project adds is a small, readable combination of standard OAuth delegation with a
+revocation that reaches running writes, plus tests and measurements of it.
 
 ## Development
 
@@ -81,6 +154,7 @@ main trade-offs.
 make test   # needs Docker for PostgreSQL; runs with the race detector
 make lint
 make vuln
+make bench  # see docs/benchmarks.md
 ```
 
 ## Licence

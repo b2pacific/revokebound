@@ -10,7 +10,7 @@ Each milestone leaves a working, tested system.
 | 4 | Revocation: subtree revoke, write fence, race and lost-fence tests | done |
 | 5 | Audit and key rotation: hash chain, viewer, checkpoints, rotation | done |
 | 6 | Interoperability: Client ID Metadata Documents, external OIDC login | done |
-| 7 | Evidence: injection demo, LLM agent, benchmarks, full README | planned |
+| 7 | Evidence: injection demo, LLM agent, benchmarks, full README | done |
 
 Out of scope: Kubernetes, multi-region, a large admin dashboard, billing, SDKs
 in several languages, and a full enterprise identity provider.
