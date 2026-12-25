@@ -21,6 +21,7 @@ import (
 
 	"github.com/b2pacific/revokebound/internal/authserver"
 	"github.com/b2pacific/revokebound/internal/notes"
+	"github.com/b2pacific/revokebound/revocation"
 )
 
 const (
@@ -83,7 +84,7 @@ func run(root string) error {
 	}
 	config, err := json.MarshalIndent(authserver.Config{
 		Issuer: "http://localhost:9400",
-		Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Keys: notesKeys, Scopes: []authserver.Scope{
+		Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Keys: notesKeys, EventsURL: "http://localhost:9401" + revocation.Path, Scopes: []authserver.Scope{
 			{Name: notes.ScopeRead, Description: "Read all your notes"},
 			{Name: notes.ScopeWrite, Description: "Create new notes", Writes: true}}}},
 		Clients: []authserver.Client{{ID: "assistant", Name: "Demo Assistant",

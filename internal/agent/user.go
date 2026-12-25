@@ -25,6 +25,8 @@ type ScriptedUser struct {
 
 var (
 	requestField = regexp.MustCompile(`name="request" value="([^"]+)"`)
+	grantField   = regexp.MustCompile(`name="grant" value="([^"]+)"`)
+	statusText   = regexp.MustCompile(`(?s)<p role="status">(.*?)</p>`)
 	scopeField   = regexp.MustCompile(`name="scope" value="([^"]+)"`)
 )
 
@@ -69,6 +71,33 @@ func (u *ScriptedUser) Decide(ctx context.Context, authURL, redirectURI string) 
 		return nil, fmt.Errorf("the user did not get back to the agent (status %d)", p.status)
 	}
 	return url.ParseQuery(query)
+}
+
+// Revoke logs in and revokes the named agent on the user's own page. It returns
+// what the page then says.
+func (u *ScriptedUser) Revoke(ctx context.Context, issuer, agentName string) (string, error) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return "", err
+	}
+	browser := &http.Client{Jar: jar}
+	p, err := load(ctx, browser, http.MethodPost, issuer+"/login",
+		url.Values{"username": {u.Username}, "password": {u.Password}, "next": {"/grants"}})
+	if err != nil {
+		return "", err
+	}
+	_, section, found := strings.Cut(p.body, "<h2>"+agentName+"</h2>")
+	m := grantField.FindStringSubmatch(section)
+	if !found || m == nil {
+		return "", fmt.Errorf("%s has no active grant on the page (status %d)", agentName, p.status)
+	}
+	if p, err = load(ctx, browser, http.MethodPost, issuer+"/grants", url.Values{"grant": {m[1]}}); err != nil {
+		return "", err
+	}
+	if m := statusText.FindStringSubmatch(p.body); m != nil {
+		return strings.Join(strings.Fields(m[1]), " "), nil
+	}
+	return "", fmt.Errorf("the page shows no revocation (status %d)", p.status)
 }
 
 // page is what the scripted user sees after redirects.

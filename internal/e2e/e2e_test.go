@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/bcrypt"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/b2pacific/revokebound/internal/notes"
 	"github.com/b2pacific/revokebound/internal/pgtest"
 	"github.com/b2pacific/revokebound/resource"
+	"github.com/b2pacific/revokebound/revocation"
 )
 
 const callback = "http://127.0.0.1:9402/callback"
@@ -33,6 +35,7 @@ const callback = "http://127.0.0.1:9402/callback"
 type system struct {
 	t     *testing.T
 	notes string        // resource identifier
+	db    *pgxpool.Pool // the notes database
 	agent *agent.Client // the user's assistant
 	sub   *agent.Client // a helper the assistant may delegate reading to
 }
@@ -70,7 +73,7 @@ func start(t *testing.T) *system {
 		DatabaseURL: pgtest.NewDatabase(t), KeyEncryptionKey: bytes.Repeat([]byte{1}, 32), Log: log,
 		Config: &authserver.Config{
 			Issuer: issuer,
-			Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{notesKey.Public()}}, Scopes: []authserver.Scope{
+			Resources: []authserver.Resource{{ID: notesID, Name: "Notes", EventsURL: "http://" + notesHTTP.Listener.Addr().String() + revocation.Path, Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{notesKey.Public()}}, Scopes: []authserver.Scope{
 				{Name: notes.ScopeRead, Description: "Read your notes"},
 				{Name: notes.ScopeWrite, Description: "Create notes", Writes: true}}}},
 			Clients: []authserver.Client{{ID: "assistant", Name: "Assistant", RedirectURIs: []string{callback},
@@ -109,7 +112,7 @@ func start(t *testing.T) *system {
 	notesHTTP.Start()
 	t.Cleanup(notesHTTP.Close)
 
-	return &system{t: t, notes: notesID,
+	return &system{t: t, notes: notesID, db: pool,
 		agent: &agent.Client{ID: "assistant", Key: jwk, ProofKey: newKey(t, ""), RedirectURI: callback, HTTP: &http.Client{}},
 		sub:   &agent.Client{ID: "researcher", Key: subKey, ProofKey: newKey(t, ""), HTTP: &http.Client{}}}
 }

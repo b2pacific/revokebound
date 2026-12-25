@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/b2pacific/revokebound/internal/authserver"
 	"github.com/b2pacific/revokebound/internal/service"
@@ -49,6 +50,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer s.Close()
-	go service.Every(ctx, log, "purge", s.Purge)
+	go service.Every(ctx, log, time.Minute, "purge", s.Purge)
+	go service.Every(ctx, log, 500*time.Millisecond, "deliver revocations", s.Deliver)
 	return service.Serve(ctx, log, addr, s.Handler())
 }

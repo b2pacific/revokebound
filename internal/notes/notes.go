@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/b2pacific/revokebound/dpop"
+	"github.com/b2pacific/revokebound/fence"
 	"github.com/b2pacific/revokebound/internal/replay"
 	"github.com/b2pacific/revokebound/resource"
 )
@@ -29,6 +31,8 @@ const (
 	maxTitle = 200
 	maxBody  = 10_000
 	maxList  = 50
+
+	digestTime = 3 * time.Second // pretend to think
 )
 
 //go:embed migrations/*.sql
@@ -52,21 +56,23 @@ type Note struct {
 }
 
 type service struct {
-	pool *pgxpool.Pool
-	log  *slog.Logger
+	pool  *pgxpool.Pool
+	fence *fence.Fence
+	log   *slog.Logger
 }
 
 // Handler returns the MCP server, protected by tokens from an authorization
 // server.
 func Handler(pool *pgxpool.Pool, verifier *resource.Verifier, introspector *resource.Introspector, log *slog.Logger) (http.Handler, error) {
-	s := &service{pool: pool, log: log}
+	s := &service{pool: pool, fence: &fence.Fence{Pool: pool}, log: log}
 	server := mcp.NewServer(&mcp.Implementation{Name: "revokebound-notes", Version: "0.1.0"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_notes", Description: "List the user's most recent notes.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, s.list)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_note", Description: "Create a note for the user."}, s.create)
-	guard := &resource.Guard{Verifier: verifier, Introspector: introspector, Name: "Notes", Log: log,
+	mcp.AddTool(server, &mcp.Tool{Name: "write_digest", Description: "Summarise the user's notes into a new note. Takes a few seconds."}, s.digest)
+	guard := &resource.Guard{Verifier: verifier, Introspector: introspector, Name: "Notes", Log: log, OnRevoked: s.fence.Close,
 		Proofs: &dpop.Verifier{Replay: replay.Store{Pool: pool}, Now: time.Now},
-		Tools:  resource.ToolScopes{"list_notes": ScopeRead, "create_note": ScopeWrite}}
+		Tools:  resource.ToolScopes{"list_notes": ScopeRead, "create_note": ScopeWrite, "write_digest": ScopeWrite}}
 	return guard.Handler(server)
 }
 
@@ -102,12 +108,48 @@ func (s *service) create(ctx context.Context, req *mcp.CallToolRequest, in creat
 	if in.Title == "" || len(in.Title) > maxTitle || len(in.Body) > maxBody {
 		return nil, createOutput{}, errors.New("the title is required, and title and body must not be too long")
 	}
-	claims := resource.ClaimsFrom(req)
+	return s.save(ctx, "create_note", resource.AuthorityFrom(req), func(pgx.Tx) (createInput, error) { return in, nil })
+}
+
+// digest stands for any tool that works for a while before it changes
+// something. That gap is where a revocation used to be missed.
+func (s *service) digest(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, createOutput, error) {
+	return s.save(ctx, "write_digest", resource.AuthorityFrom(req), func(tx pgx.Tx) (createInput, error) {
+		var titles []string
+		if err := tx.QueryRow(ctx, "SELECT array_agg(title ORDER BY id) FROM notes WHERE owner = $1",
+			resource.ClaimsFrom(req).Subject).Scan(&titles); err != nil {
+			return createInput{}, err
+		}
+		select {
+		case <-time.After(digestTime):
+		case <-ctx.Done():
+			return createInput{}, ctx.Err()
+		}
+		body := "You have notes about: " + strings.Join(titles, ", ")
+		return createInput{Title: "Digest", Body: body[:min(len(body), maxBody)]}, nil
+	})
+}
+
+// save creates a note, unless the authority ends before it is committed.
+func (s *service) save(ctx context.Context, tool string, a *resource.Authority, write func(pgx.Tx) (createInput, error)) (*mcp.CallToolResult, createOutput, error) {
 	var out createOutput
-	err := s.pool.QueryRow(ctx, "INSERT INTO notes (owner, created_by, title, body) VALUES ($1, $2, $3, $4) RETURNING id",
-		claims.Subject, claims.Actor.Subject, in.Title, in.Body).Scan(&out.ID)
+	err := s.fence.Write(ctx, a, func(tx pgx.Tx) error {
+		in, err := write(tx)
+		if err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, "INSERT INTO notes (owner, created_by, title, body) VALUES ($1, $2, $3, $4) RETURNING id",
+			a.Claims.Subject, a.Claims.Actor.Subject, in.Title, in.Body).Scan(&out.ID)
+	})
+	if errors.Is(err, fence.ErrRevoked) || errors.Is(err, fence.ErrTooLate) {
+		return nil, createOutput{}, err
+	}
+	if errors.Is(err, fence.ErrUnknown) {
+		s.log.ErrorContext(ctx, "commit outcome unknown", "tool", tool, "error", err)
+		return nil, createOutput{}, fence.ErrUnknown
+	}
 	if err != nil {
-		return nil, createOutput{}, s.internal(ctx, "create_note", err)
+		return nil, createOutput{}, s.internal(ctx, tool, err)
 	}
 	return nil, out, nil
 }

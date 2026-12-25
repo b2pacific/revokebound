@@ -3,11 +3,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
 	"time"
 
+	"github.com/b2pacific/revokebound/fence"
 	"github.com/b2pacific/revokebound/internal/db"
 	"github.com/b2pacific/revokebound/internal/notes"
 	"github.com/b2pacific/revokebound/internal/replay"
@@ -58,8 +60,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	go service.Every(ctx, log, "purge", func(ctx context.Context) error {
-		return replay.Store{Pool: pool}.Purge(ctx, time.Now())
+	go service.Every(ctx, log, time.Minute, "purge", func(ctx context.Context) error {
+		return errors.Join(replay.Store{Pool: pool}.Purge(ctx, time.Now()), (&fence.Fence{Pool: pool}).Purge(ctx))
 	})
 	return service.Serve(ctx, log, addr, h)
 }

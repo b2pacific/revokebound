@@ -72,9 +72,9 @@ func Serve(ctx context.Context, log *slog.Logger, addr string, h http.Handler) e
 	return nil
 }
 
-// Every runs a housekeeping job each minute until the context ends.
-func Every(ctx context.Context, log *slog.Logger, name string, job func(context.Context) error) {
-	tick := time.NewTicker(time.Minute)
+// Every runs a job at an interval until the context ends.
+func Every(ctx context.Context, log *slog.Logger, interval time.Duration, name string, job func(context.Context) error) {
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
 		select {
