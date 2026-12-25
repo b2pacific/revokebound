@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in</title>
+<link rel="stylesheet" href="/style.css">
+<h1>Log in to review a request</h1>
+{{if .Failed}}<p class="error" role="alert">That username and password do not match.</p>{{end}}
+<form method="post" action="/login">
+  <input type="hidden" name="next" value="{{.Next}}">
+  <label>Username <input type="text" name="username" autocomplete="username" required autofocus></label>
+  <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+  <button>Log in</button>
+</form>
+</html>

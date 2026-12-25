@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review a request</title>
+<link rel="stylesheet" href="/style.css">
+<h1>{{.Client.Name}} wants to act for you</h1>
+<p>You are logged in as <strong>{{.Username}}</strong>. If you approve, this agent can do the
+following in <strong>{{.Resource.Name}}</strong> for the next {{.Minutes}} minutes:</p>
+<form method="post" action="/consent">
+  <input type="hidden" name="request" value="{{.RequestID}}">
+  <fieldset>
+    <legend>Permissions (untick any you do not want to give)</legend>
+    {{range .Scopes}}
+    <label><input type="checkbox" name="scope" value="{{.Name}}" checked>
+      {{.Description}}{{if .Writes}} <span class="changes">(makes changes)</span>{{end}}</label>
+    {{end}}
+  </fieldset>
+  <p class="note">The agent chooses when to use these permissions, without asking again. An agent can be
+  tricked by text it reads, so give only what this task needs.</p>
+  <button name="decision" value="approve">Approve</button>
+  <button name="decision" value="deny">Deny</button>
+</form>
+<p class="note">Agent ID: {{.Client.ID}}. You will be sent to {{.RedirectHost}}.</p>
+</html>

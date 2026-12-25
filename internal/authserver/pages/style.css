@@ -1,0 +1,10 @@
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 30rem; margin: 3rem auto; padding: 0 1rem; }
+h1 { font-size: 1.4rem; }
+label { display: block; margin: .75rem 0; }
+input[type=text], input[type=password] { display: block; width: 100%; box-sizing: border-box; padding: .5rem; font: inherit; }
+fieldset { border: 1px solid #8888; border-radius: .5rem; margin: 1rem 0; }
+button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
+.changes { font-weight: 600; }
+.note { font-size: .9rem; opacity: .8; }
+.error { border-left: 4px solid #c33; padding-left: .75rem; }
