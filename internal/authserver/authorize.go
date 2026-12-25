@@ -79,6 +79,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	for _, name := range req.scopes {
 		view.Scopes = append(view.Scopes, req.resource.scope(name))
 	}
+	for _, id := range client.DelegatesTo {
+		if to := s.cfg.client(id); len(to.Allowed[req.resource.ID]) > 0 {
+			view.Delegates = append(view.Delegates, to.Name)
+		}
+	}
 	w.Header().Set("Content-Security-Policy", contentSecurityPolicy(target.Scheme+"://"+target.Host))
 	s.render(w, r, http.StatusOK, "consent", view)
 }
@@ -186,22 +191,20 @@ func (s *Server) decide(ctx context.Context, d decision) (redirectURI string, pa
 			return s.audit(ctx, tx, auditEvent{event: "consent.denied", userID: d.session.userID, clientID: clientID,
 				detail: map[string]any{"resource": resource, "requested": requested}})
 		}
-		var grantID string
-		if err := tx.QueryRow(ctx, `INSERT INTO grants (user_id, client_id, resource, scopes, created_at, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			d.session.userID, clientID, resource, granted, s.now(), s.now().Add(grantTTL)).Scan(&grantID); err != nil {
+		g := &grant{userID: d.session.userID, clientID: clientID, resource: resource, scopes: granted, expiresAt: s.now().Add(grantTTL)}
+		if err := s.createGrant(ctx, tx, g, nil); err != nil {
 			return err
 		}
 		code, hash := newSecret()
 		if _, err := tx.Exec(ctx, `INSERT INTO authorization_codes
 			(code_hash, grant_id, client_id, redirect_uri, code_challenge, dpop_jkt, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			hash, grantID, clientID, redirectURI, challenge, jkt, s.now().Add(codeTTL)); err != nil {
+			hash, g.id, clientID, redirectURI, challenge, jkt, s.now().Add(codeTTL)); err != nil {
 			return err
 		}
 		params = url.Values{"code": {code}, "state": {state}}
 		return s.audit(ctx, tx, auditEvent{event: "consent.approved", userID: d.session.userID, clientID: clientID,
-			grantID: grantID, detail: map[string]any{"resource": resource, "requested": requested, "granted": granted}})
+			grantID: g.id, detail: map[string]any{"resource": resource, "requested": requested, "granted": granted}})
 	})
 	return redirectURI, params, err
 }

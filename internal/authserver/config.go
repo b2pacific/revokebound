@@ -51,6 +51,8 @@ type Client struct {
 	RedirectURIs []string            `json:"redirect_uris"`
 	Keys         jose.JSONWebKeySet  `json:"jwks"`   // public keys for private_key_jwt
 	Allowed      map[string][]string `json:"scopes"` // resource ID to the most it may ever get
+	// DelegatesTo lists the agents it may pass part of its authority to.
+	DelegatesTo []string `json:"delegates_to,omitempty"`
 }
 
 // User is a local login account.
@@ -105,6 +107,11 @@ func (c *Config) validate() error {
 		for _, uri := range cl.RedirectURIs {
 			if err := checkURL(uri); err != nil {
 				errs = append(errs, fmt.Errorf("client %q: redirect URI %q: %w", cl.ID, uri, err))
+			}
+		}
+		for _, id := range cl.DelegatesTo {
+			if id == cl.ID || c.client(id) == nil {
+				errs = append(errs, fmt.Errorf("client %q cannot delegate to %q", cl.ID, id))
 			}
 		}
 		for id, scopes := range cl.Allowed {

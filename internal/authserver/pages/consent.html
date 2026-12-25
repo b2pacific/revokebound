@@ -16,6 +16,8 @@ following in <strong>{{.Resource.Name}}</strong> for the next {{.Minutes}} minut
       {{.Description}}{{if .Writes}} <span class="changes">(makes changes)</span>{{end}}</label>
     {{end}}
   </fieldset>
+  {{if .Delegates}}<p>It may pass some or all of this on to:
+  {{range $i, $name := .Delegates}}{{if $i}}, {{end}}<strong>{{$name}}</strong>{{end}}.</p>{{end}}
   <p class="note">The agent chooses when to use these permissions, without asking again. An agent can be
   tricked by text it reads, so give only what this task needs.</p>
   <button name="decision" value="approve">Approve</button>

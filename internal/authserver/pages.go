@@ -33,6 +33,7 @@ type consentView struct {
 	RedirectHost string
 	Resource     *Resource
 	Scopes       []*Scope
+	Delegates    []string // names of agents that may receive part of this
 	Minutes      int
 }
 

@@ -19,19 +19,12 @@ import (
 )
 
 type tokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	TokenType    string `json:"token_type"`
-	ExpiresIn    int64  `json:"expires_in"`
-	Scope        string `json:"scope"`
-	RefreshToken string `json:"refresh_token,omitempty"`
-}
-
-// grant is what a user allowed one client to do.
-type grant struct {
-	id, userID, clientID, resource string
-	scopes                         []string
-	expiresAt                      time.Time
-	revoked                        bool
+	AccessToken     string `json:"access_token"`
+	TokenType       string `json:"token_type"`
+	ExpiresIn       int64  `json:"expires_in"`
+	Scope           string `json:"scope"`
+	RefreshToken    string `json:"refresh_token,omitempty"`
+	IssuedTokenType string `json:"issued_token_type,omitempty"` // token exchange only
 }
 
 // tokenEndpoint issues access tokens.
@@ -74,6 +67,8 @@ func (s *Server) issueToken(r *http.Request) (*tokenResponse, error) {
 		return s.exchangeCode(r.Context(), client, r.PostForm, jkt)
 	case "refresh_token":
 		return s.refresh(r.Context(), client, r.PostForm, jkt)
+	case exchangeGrantType:
+		return s.exchange(r.Context(), client, r.PostForm, jkt)
 	case "":
 		return nil, badRequest("invalid_request", "grant_type is missing")
 	default:
@@ -106,16 +101,15 @@ func (s *Server) exchangeCode(ctx context.Context, client *Client, form url.Valu
 		var redirectURI, challenge, codeJKT string
 		var codeExpiry time.Time
 		var consumedAt *time.Time
-		g := grant{clientID: client.ID}
+		var g grant
 		hash := hashSecret(form.Get("code"))
 		// The row lock makes concurrent attempts take turns. Another client's
 		// attempt matches nothing, so it cannot use up a code it does not own.
 		err := tx.QueryRow(ctx, `SELECT c.redirect_uri, c.code_challenge, c.dpop_jkt, c.expires_at, c.consumed_at,
-				g.id, g.user_id, g.resource, g.scopes, g.expires_at, g.revoked_at IS NOT NULL
+				`+grantColumns+`
 			FROM authorization_codes c JOIN grants g ON g.id = c.grant_id
-			WHERE c.code_hash = $1 AND c.client_id = $2 FOR UPDATE`, hash, client.ID).
-			Scan(&redirectURI, &challenge, &codeJKT, &codeExpiry, &consumedAt,
-				&g.id, &g.userID, &g.resource, &g.scopes, &g.expiresAt, &g.revoked)
+			WHERE c.code_hash = $1 AND c.client_id = $2 FOR UPDATE OF c`, hash, client.ID).
+			Scan(append([]any{&redirectURI, &challenge, &codeJKT, &codeExpiry, &consumedAt}, g.fields()...)...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			refusal = errCode
 			return nil
@@ -135,8 +129,12 @@ func (s *Server) exchangeCode(ctx context.Context, client *Client, form url.Valu
 		if _, err := tx.Exec(ctx, "UPDATE authorization_codes SET consumed_at = $2 WHERE code_hash = $1", hash, s.now()); err != nil {
 			return err
 		}
+		alive, err := s.lockAlive(ctx, tx, &g)
+		if err != nil {
+			return err
+		}
 		switch {
-		case !s.now().Before(codeExpiry), g.revoked, !s.now().Before(g.expiresAt):
+		case !alive || !s.now().Before(codeExpiry):
 			refusal = errCode
 		case !verifyPKCE(form.Get("code_verifier"), challenge):
 			refusal = badRequest("invalid_grant", "code_verifier does not match")
@@ -151,7 +149,7 @@ func (s *Server) exchangeCode(ctx context.Context, client *Client, form url.Valu
 		if refusal != nil {
 			return s.auditRefusal(ctx, tx, &g, refusal)
 		}
-		if resp, err = s.mint(ctx, tx, &g, jkt); err != nil {
+		if resp, err = s.mint(ctx, tx, &g, jkt, ""); err != nil {
 			return err
 		}
 		resp.RefreshToken, err = newRefreshToken(ctx, tx, g.id)
@@ -193,14 +191,20 @@ func verifyPKCE(verifier, challenge string) bool {
 
 // mint signs an access token for the grant's own agent and records it. The
 // token never outlives the grant. It is bound to the DPoP key jkt, or is a
-// bearer token if jkt is empty.
+// bearer token if jkt is empty. If delegate is set, the result is a short-lived
+// hand-off token that this delegate may redeem.
+//
+// Call it only while lockAlive holds the grant.
 //
 // The consent record is the "independent delegation basis" that lets a token
 // from the authorization code grant carry act (draft-ietf-oauth-actor-profile-00,
 // section 6.5).
-func (s *Server) mint(ctx context.Context, tx pgx.Tx, g *grant, jkt string) (*tokenResponse, error) {
+func (s *Server) mint(ctx context.Context, tx pgx.Tx, g *grant, jkt, delegate string) (*tokenResponse, error) {
 	now := s.now()
 	expires := now.Add(accessTokenTTL)
+	if delegate != "" {
+		expires = now.Add(handOffTTL)
+	}
 	if g.expiresAt.Before(expires) {
 		expires = g.expiresAt
 	}
@@ -208,7 +212,10 @@ func (s *Server) mint(ctx context.Context, tx pgx.Tx, g *grant, jkt string) (*to
 	claims := token.Claims{
 		Issuer: s.cfg.Issuer, Subject: g.userID, Audience: g.resource, ClientID: g.clientID,
 		Scope: strings.Join(g.scopes, " "), ID: jti, IssuedAt: now.Unix(), Expiry: expires.Unix(),
-		Actor: &token.Actor{Issuer: s.cfg.Issuer, Subject: g.clientID},
+		Actor: s.actor(g),
+	}
+	if delegate != "" {
+		claims.MayAct = &token.Actor{Issuer: s.cfg.Issuer, Subject: delegate}
 	}
 	tokenType := "Bearer"
 	if jkt != "" {
@@ -221,8 +228,11 @@ func (s *Server) mint(ctx context.Context, tx pgx.Tx, g *grant, jkt string) (*to
 	if err := s.recordToken(ctx, tx, jti, g.id, expires); err != nil {
 		return nil, err
 	}
-	if err := s.audit(ctx, tx, auditEvent{event: "token.issued", userID: g.userID, clientID: g.clientID, grantID: g.id,
-		detail: map[string]any{"jti": jti, "resource": g.resource, "scope": claims.Scope, "actor": claims.Actor.String(), "type": tokenType}}); err != nil {
+	detail := map[string]any{"jti": jti, "resource": g.resource, "scope": claims.Scope, "actor": claims.Actor.String(), "type": tokenType}
+	if delegate != "" {
+		detail["may_act"] = delegate
+	}
+	if err := s.audit(ctx, tx, auditEvent{event: "token.issued", userID: g.userID, clientID: g.clientID, grantID: g.id, detail: detail}); err != nil {
 		return nil, err
 	}
 	return &tokenResponse{AccessToken: raw, TokenType: tokenType, ExpiresIn: claims.Expiry - claims.IssuedAt, Scope: claims.Scope}, nil

@@ -22,6 +22,7 @@ const (
 	accessTokenTTL = 5 * time.Minute
 	grantTTL       = time.Hour
 	codeTTL        = time.Minute
+	handOffTTL     = time.Minute
 	requestTTL     = 10 * time.Minute // time to log in and decide
 	sessionTTL     = 8 * time.Hour
 	maxFormBytes   = 32 << 10

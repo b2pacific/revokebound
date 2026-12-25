@@ -52,8 +52,9 @@ func (s *Server) tokenState(ctx context.Context, res *Resource, raw string) (int
 		return introspection{}, err
 	}
 	var live bool
-	err = s.pool.QueryRow(ctx, `SELECT g.revoked_at IS NULL AND g.expires_at > $2
-		FROM access_tokens t JOIN grants g ON g.id = t.grant_id WHERE t.jti = $1`, c.ID, s.now()).Scan(&live)
+	err = s.pool.QueryRow(ctx, `SELECT bool_and(line.revoked_at IS NULL AND line.expires_at > $2)
+		FROM access_tokens t JOIN grants g ON g.id = t.grant_id JOIN grants line ON line.id = ANY(g.lineage)
+		WHERE t.jti = $1 GROUP BY t.jti`, c.ID, s.now()).Scan(&live)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return introspection{}, nil
 	}

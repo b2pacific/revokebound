@@ -86,9 +86,16 @@ func newHarness(t *testing.T) *harness {
 		Clients: []Client{
 			client("assistant", "Assistant", map[string][]string{notes: {"notes:read", "notes:write"}}),
 			client("other", "Other", map[string][]string{notes: {"notes:read"}, calendar: {"calendar:read"}}),
+			client("researcher", "Research Helper", map[string][]string{notes: {"notes:read"}}),
+			client("d1", "D1", map[string][]string{notes: {"notes:read"}}),
+			client("d2", "D2", map[string][]string{notes: {"notes:read"}}),
+			client("d3", "D3", map[string][]string{notes: {"notes:read"}}),
 		},
 		Users: []User{{ID: "user-alice", Username: "alice", PasswordHash: string(hash)},
 			{ID: "user-bob", Username: "bob", PasswordHash: string(hash)}},
+	}
+	for id, to := range map[string][]string{"assistant": {"researcher"}, "researcher": {"assistant", "d1"}, "d1": {"d2"}, "d2": {"d3"}} {
+		cfg.client(id).DelegatesTo = to
 	}
 	h.Server, err = New(context.Background(), Options{
 		Config: cfg, DatabaseURL: pgtest.NewDatabase(t), KeyEncryptionKey: bytes.Repeat([]byte{7}, KeyEncryptionKeySize),

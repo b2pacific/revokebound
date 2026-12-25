@@ -26,17 +26,19 @@ func (s *Server) refresh(ctx context.Context, client *Client, form url.Values, j
 	var resp *tokenResponse
 	var refusal error
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		g := grant{clientID: client.ID}
-		// The lock on the grant means a revocation happens either before this,
-		// and is seen, or after the new token is recorded, and covers it.
-		err := tx.QueryRow(ctx, `SELECT g.id, g.user_id, g.resource, g.scopes, g.expires_at, g.revoked_at IS NOT NULL
+		var g grant
+		err := tx.QueryRow(ctx, `SELECT `+grantColumns+`
 			FROM refresh_tokens r JOIN grants g ON g.id = r.grant_id
-			WHERE r.token_hash = $1 AND g.client_id = $2 FOR SHARE OF g`, hashSecret(form.Get("refresh_token")), client.ID).
-			Scan(&g.id, &g.userID, &g.resource, &g.scopes, &g.expiresAt, &g.revoked)
+			WHERE r.token_hash = $1 AND g.client_id = $2`, hashSecret(form.Get("refresh_token")), client.ID).
+			Scan(g.fields()...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			refusal = badRequest("invalid_grant", "the refresh token is invalid or its grant has ended")
 			return nil
 		}
+		if err != nil {
+			return err
+		}
+		alive, err := s.lockAlive(ctx, tx, &g)
 		if err != nil {
 			return err
 		}
@@ -45,7 +47,7 @@ func (s *Server) refresh(ctx context.Context, client *Client, form url.Values, j
 			scopes = strings.Fields(form.Get("scope"))
 		}
 		switch {
-		case g.revoked, !s.now().Before(g.expiresAt):
+		case !alive:
 			refusal = badRequest("invalid_grant", "the refresh token is invalid or its grant has ended")
 		case len(scopes) == 0 || slices.ContainsFunc(scopes, func(sc string) bool { return !slices.Contains(g.scopes, sc) }):
 			refusal = badRequest("invalid_scope", "the user did not approve these permissions")
@@ -56,7 +58,7 @@ func (s *Server) refresh(ctx context.Context, client *Client, form url.Values, j
 			return s.auditRefusal(ctx, tx, &g, refusal)
 		}
 		g.scopes = scopes
-		resp, err = s.mint(ctx, tx, &g, jkt)
+		resp, err = s.mint(ctx, tx, &g, jkt, "")
 		return err
 	})
 	if err != nil {

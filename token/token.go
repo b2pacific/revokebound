@@ -15,6 +15,9 @@ import (
 // access tokens.
 const Type = "at+jwt"
 
+// TypeURI names access tokens in a token exchange (RFC 8693, section 3).
+const TypeURI = "urn:ietf:params:oauth:token-type:access_token" //nolint:gosec // a public identifier
+
 // MaxDepth is the largest number of actors accepted in a delegation chain.
 const MaxDepth = 4
 
@@ -29,6 +32,9 @@ type Claims struct {
 	IssuedAt int64  `json:"iat"`
 	Expiry   int64  `json:"exp"`
 	Actor    *Actor `json:"act"`
+	// MayAct names the one party that may redeem this token to act next. Only
+	// hand-off tokens carry it.
+	MayAct *Actor `json:"may_act,omitempty"`
 	// Confirmation names the key the presenter must prove it holds. A token
 	// without it is a bearer token.
 	Confirmation *Confirmation `json:"cnf,omitempty"`
