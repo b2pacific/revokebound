@@ -10,6 +10,7 @@ import (
 
 	"github.com/b2pacific/revokebound/internal/db"
 	"github.com/b2pacific/revokebound/internal/notes"
+	"github.com/b2pacific/revokebound/internal/replay"
 	"github.com/b2pacific/revokebound/internal/service"
 	"github.com/b2pacific/revokebound/resource"
 )
@@ -43,14 +44,22 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return err
 		}
 	}
-	v, err := resource.NewVerifier(resource.Config{Issuer: issuer, Resource: id, JWKSURL: issuer + "/jwks.json",
-		Client: &http.Client{Timeout: 5 * time.Second}})
+	key, err := service.Key("RESOURCE_KEY_FILE")
 	if err != nil {
 		return err
 	}
-	h, err := notes.Handler(pool, v, log)
+	client := &http.Client{Timeout: 5 * time.Second}
+	v, err := resource.NewVerifier(resource.Config{Issuer: issuer, Resource: id, JWKSURL: issuer + "/jwks.json", Client: client})
 	if err != nil {
 		return err
 	}
+	in := &resource.Introspector{Issuer: issuer, Resource: id, URL: issuer + "/introspect", Key: key, Client: client}
+	h, err := notes.Handler(pool, v, in, log)
+	if err != nil {
+		return err
+	}
+	go service.Every(ctx, log, "purge", func(ctx context.Context) error {
+		return replay.Store{Pool: pool}.Purge(ctx, time.Now())
+	})
 	return service.Serve(ctx, log, addr, h)
 }

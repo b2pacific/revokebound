@@ -39,6 +39,17 @@ func main() {
 	}
 }
 
+// newKey returns the public half as a key set and the private half as JSON.
+func newKey(id string) (public jose.JSONWebKeySet, private string, err error) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return public, "", err
+	}
+	key := jose.JSONWebKey{Key: k, KeyID: id, Algorithm: string(jose.ES256), Use: "sig"}
+	raw, err := json.Marshal(key)
+	return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key.Public()}}, string(raw), err
+}
+
 // Each party gets its own directory, mounted into its own container, so that
 // the agent cannot read the server's keys or the user's password.
 func run(root string) error {
@@ -54,12 +65,11 @@ func run(root string) error {
 	if err != nil {
 		return err
 	}
-	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	agentKeys, agentKey, err := newKey("assistant-1")
 	if err != nil {
 		return err
 	}
-	key := jose.JSONWebKey{Key: private, KeyID: "assistant-1", Algorithm: string(jose.ES256), Use: "sig"}
-	keyJSON, err := json.Marshal(key)
+	notesKeys, notesKey, err := newKey("notes-1")
 	if err != nil {
 		return err
 	}
@@ -69,12 +79,12 @@ func run(root string) error {
 	}
 	config, err := json.MarshalIndent(authserver.Config{
 		Issuer: "http://localhost:9400",
-		Resources: []authserver.Resource{{ID: notesID, Name: "Notes", AllowBearer: true, Scopes: []authserver.Scope{
+		Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Keys: notesKeys, Scopes: []authserver.Scope{
 			{Name: notes.ScopeRead, Description: "Read all your notes"},
 			{Name: notes.ScopeWrite, Description: "Create new notes", Writes: true}}}},
 		Clients: []authserver.Client{{ID: "assistant", Name: "Demo Assistant",
 			RedirectURIs: []string{"http://localhost:9402/callback"},
-			Keys:         jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key.Public()}},
+			Keys:         agentKeys,
 			Allowed:      map[string][]string{notesID: {notes.ScopeRead, notes.ScopeWrite}}}},
 		Users: []authserver.User{{ID: "user-alice", Username: "alice", PasswordHash: string(hash)}},
 	}, "", "  ")
@@ -92,7 +102,8 @@ func run(root string) error {
 		{"postgres", "auth_password", authPW, postgresUID},
 		{"postgres", "notes_password", notesPW, postgresUID},
 		{"notes", "database_url", dsn("notes", notesPW), serviceUID},
-		{"agent", "assistant.jwk", string(keyJSON), serviceUID},
+		{"notes", "key.jwk", notesKey, serviceUID},
+		{"agent", "assistant.jwk", agentKey, serviceUID},
 		{"user", "password", userPW, serviceUID},
 		{"authserver", "database_url", dsn("auth", authPW), serviceUID},
 		{"authserver", "key_encryption_key", base64.StdEncoding.EncodeToString(kek), serviceUID},

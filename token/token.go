@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Type is the JWT "typ" header of an access token (RFC 9068, section 2.1).
@@ -52,6 +53,9 @@ type Actor struct {
 
 // Scopes returns the individual scopes of the token.
 func (c *Claims) Scopes() []string { return strings.Fields(c.Scope) }
+
+// ExpiresAt returns when the token expires.
+func (c *Claims) ExpiresAt() time.Time { return time.Unix(c.Expiry, 0) }
 
 // HasScope reports whether the token carries the scope.
 func (c *Claims) HasScope(scope string) bool { return slices.Contains(c.Scopes(), scope) }

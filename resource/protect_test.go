@@ -2,10 +2,13 @@ package resource
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,18 +16,55 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/token"
 )
 
+// authServer answers introspection requests.
+type authServer struct {
+	*httptest.Server
+	calls    atomic.Int32
+	inactive atomic.Bool
+	status   atomic.Int32
+}
+
+func newAuthServer(t *testing.T) *authServer {
+	t.Helper()
+	as := &authServer{}
+	as.status.Store(http.StatusOK)
+	as.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		as.calls.Add(1)
+		if r.FormValue("client_assertion") == "" || r.FormValue("token") == "" {
+			t.Error("incomplete introspection request")
+		}
+		if s := int(as.status.Load()); s != http.StatusOK {
+			http.Redirect(w, r, "/elsewhere", s)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"active":%t}`, !as.inactive.Load())
+	}))
+	t.Cleanup(as.Close)
+	return as
+}
+
+type memoryReplay struct{ seen sync.Map }
+
+func (m *memoryReplay) Use(_ context.Context, key []byte, _ time.Time) (bool, error) {
+	_, used := m.seen.LoadOrStore(string(key), true)
+	return !used, nil
+}
+
 type guarded struct {
 	*httptest.Server
+	as                    *authServer
+	key                   jose.JSONWebKey // the agent's proof key
 	is                    *issuer
 	reads, writes, hidden atomic.Int32
 }
 
-func newGuarded(t *testing.T) *guarded {
+func newGuarded(t *testing.T, bearer bool) *guarded {
 	t.Helper()
-	g := &guarded{is: newIssuer(t)}
+	g := &guarded{is: newIssuer(t), as: newAuthServer(t), key: jose.JSONWebKey{Key: newKey(t)}}
 	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	add := func(name string, n *atomic.Int32) {
 		mcp.AddTool(server, &mcp.Tool{Name: name}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
@@ -35,7 +75,9 @@ func newGuarded(t *testing.T) *guarded {
 	add("read", &g.reads)
 	add("write", &g.writes)
 	add("unlisted", &g.hidden)
-	guard := &Guard{Verifier: g.is.verifier(t, time.Now), Name: "Test",
+	guard := &Guard{Verifier: g.is.verifier(t, time.Now), Name: "Test", AllowBearer: bearer,
+		Introspector: &Introspector{Issuer: testIssuer, Resource: testResource, URL: g.as.URL, Key: jose.JSONWebKey{Key: newKey(t)}},
+		Proofs:       &dpop.Verifier{Replay: &memoryReplay{}, Now: time.Now}, Log: slog.New(slog.DiscardHandler),
 		Tools: ToolScopes{"read": "notes:read", "write": "notes:write"}}
 	h, err := guard.Handler(server)
 	if err != nil {
@@ -46,7 +88,25 @@ func newGuarded(t *testing.T) *guarded {
 	return g
 }
 
-func (g *guarded) post(t *testing.T, bearer, body string) (*http.Response, string) {
+// post sends a request as the agent would, with a fresh proof.
+func (g *guarded) post(t *testing.T, raw, body string) (*http.Response, string) {
+	t.Helper()
+	if raw == "" {
+		return g.send(t, body)
+	}
+	return g.send(t, body, "Authorization", "DPoP "+raw, dpop.Header, g.proof(t, g.key, raw))
+}
+
+func (g *guarded) proof(t *testing.T, key jose.JSONWebKey, raw string) string {
+	t.Helper()
+	p, err := dpop.NewProof(key, http.MethodPost, testResource, raw, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (g *guarded) send(t *testing.T, body string, headers ...string) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, g.URL+"/mcp", strings.NewReader(body))
 	if err != nil {
@@ -55,8 +115,8 @@ func (g *guarded) post(t *testing.T, bearer, body string) (*http.Response, strin
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", "2025-06-18")
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Add(headers[i], headers[i+1])
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -72,8 +132,12 @@ func (g *guarded) post(t *testing.T, bearer, body string) (*http.Response, strin
 
 func (g *guarded) token(t *testing.T, scope string) string {
 	t.Helper()
+	jkt, err := dpop.Thumbprint(g.key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := liveClaims()
-	c.Scope = scope
+	c.Scope, c.Confirmation = scope, &token.Confirmation{JKT: jkt}
 	return sign(t, jose.ES256, g.is.key, "k1", token.Type, c)
 }
 
@@ -89,7 +153,7 @@ func call(tool string) string {
 }
 
 func TestAllowedCallReachesTheTool(t *testing.T) {
-	g := newGuarded(t)
+	g := newGuarded(t, false)
 	resp, body := g.post(t, g.token(t, "notes:read"), call("read"))
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "for user-1") {
 		t.Fatalf("status %d, body %s", resp.StatusCode, body)
@@ -97,7 +161,7 @@ func TestAllowedCallReachesTheTool(t *testing.T) {
 }
 
 func TestMissingTokenIsChallenged(t *testing.T) {
-	g := newGuarded(t)
+	g := newGuarded(t, false)
 	resp, _ := g.post(t, "", call("read"))
 	want := `resource_metadata="https://notes.example/.well-known/oauth-protected-resource/mcp"`
 	if h := resp.Header.Get("WWW-Authenticate"); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(h, want) {
@@ -106,7 +170,7 @@ func TestMissingTokenIsChallenged(t *testing.T) {
 }
 
 func TestMissingScopeIsRefusedWithAChallenge(t *testing.T) {
-	g := newGuarded(t)
+	g := newGuarded(t, false)
 	resp, _ := g.post(t, g.token(t, "notes:read"), call("write"))
 	h := resp.Header.Get("WWW-Authenticate")
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(h, `error="insufficient_scope"`) || !strings.Contains(h, `scope="notes:write"`) {
@@ -119,7 +183,7 @@ func TestMissingScopeIsRefusedWithAChallenge(t *testing.T) {
 
 // Each body tries to make the HTTP check and the SDK see different requests.
 func TestParserDifferencesCannotBypassTheScopeCheck(t *testing.T) {
-	g := newGuarded(t)
+	g := newGuarded(t, false)
 	readOnly := g.token(t, "notes:read")
 	bodies := map[string]string{
 		"duplicate name, write last":  `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","name":"write","arguments":{}}}`,
@@ -141,7 +205,7 @@ func TestParserDifferencesCannotBypassTheScopeCheck(t *testing.T) {
 }
 
 func TestUnclassifiedToolIsRefused(t *testing.T) {
-	g := newGuarded(t)
+	g := newGuarded(t, false)
 	_, body := g.post(t, g.token(t, "notes:read notes:write"), call("unlisted"))
 	if g.hidden.Load() != 0 || !strings.Contains(body, "not available") {
 		t.Errorf("runs = %d, body %s", g.hidden.Load(), body)

@@ -75,7 +75,10 @@ func scenario(ctx context.Context, browser bool) error {
 	fmt.Println("  authorization server:", server.Auth.Issuer)
 
 	step("The agent asks for permission to read notes, and nothing else")
-	auth := client.Begin(server, notes.ScopeRead)
+	auth, err := client.Begin(server, notes.ScopeRead)
+	if err != nil {
+		return err
+	}
 	params, err := ask(ctx, auth.URL, browser)
 	if err != nil {
 		return err
@@ -120,15 +123,15 @@ func scenario(ctx context.Context, browser bool) error {
 }
 
 func newAgent() (*agent.Client, error) {
-	raw, err := service.Secret("AGENT_KEY_FILE")
+	key, err := service.Key("AGENT_KEY_FILE")
 	if err != nil {
 		return nil, err
 	}
-	var key jose.JSONWebKey
-	if err := json.Unmarshal([]byte(raw), &key); err != nil {
-		return nil, fmt.Errorf("agent key: %w", err)
+	proofKey, err := agent.NewProofKey()
+	if err != nil {
+		return nil, err
 	}
-	return &agent.Client{ID: "assistant", Key: key, RedirectURI: redirectURI, HTTP: &http.Client{Timeout: 10 * time.Second}}, nil
+	return &agent.Client{ID: "assistant", Key: key, ProofKey: proofKey, RedirectURI: redirectURI, HTTP: &http.Client{Timeout: 10 * time.Second}}, nil
 }
 
 // discover retries for a while, because the servers may still be starting.

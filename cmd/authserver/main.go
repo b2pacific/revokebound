@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"time"
 
 	"github.com/b2pacific/revokebound/internal/authserver"
 	"github.com/b2pacific/revokebound/internal/service"
@@ -50,21 +49,6 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer s.Close()
-	go purge(ctx, log, s)
+	go service.Every(ctx, log, "purge", s.Purge)
 	return service.Serve(ctx, log, addr, s.Handler())
-}
-
-func purge(ctx context.Context, log *slog.Logger, s *authserver.Server) {
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			if err := s.Purge(ctx); err != nil && ctx.Err() == nil {
-				log.Error("purge failed", "error", err)
-			}
-		}
-	}
 }

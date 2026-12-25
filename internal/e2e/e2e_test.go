@@ -35,17 +35,26 @@ type system struct {
 	agent *agent.Client
 }
 
+func newKey(t *testing.T, id string) jose.JSONWebKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jose.JSONWebKey{Key: key, KeyID: id, Algorithm: "ES256", Use: "sig"}
+}
+
 func start(t *testing.T) *system {
 	t.Helper()
 	t.Parallel()
 	ctx := context.Background()
 	log := slog.New(slog.DiscardHandler)
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	jwk, notesKey := newKey(t, "assistant-1"), newKey(t, "notes-1")
+	proofKey, err := agent.NewProofKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwk := jose.JSONWebKey{Key: key, KeyID: "assistant-1", Algorithm: "ES256", Use: "sig"}
 	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +72,7 @@ func start(t *testing.T) *system {
 		DatabaseURL: pgtest.NewDatabase(t), KeyEncryptionKey: bytes.Repeat([]byte{1}, 32), Log: log,
 		Config: &authserver.Config{
 			Issuer: issuer,
-			Resources: []authserver.Resource{{ID: notesID, Name: "Notes", AllowBearer: true, Scopes: []authserver.Scope{
+			Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{notesKey.Public()}}, Scopes: []authserver.Scope{
 				{Name: notes.ScopeRead, Description: "Read your notes"},
 				{Name: notes.ScopeWrite, Description: "Create notes", Writes: true}}}},
 			Clients: []authserver.Client{{ID: "assistant", Name: "Assistant", RedirectURIs: []string{callback},
@@ -92,14 +101,15 @@ func start(t *testing.T) *system {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if notesHTTP.Config.Handler, err = notes.Handler(pool, v, log); err != nil {
+	in := &resource.Introspector{Issuer: issuer, Resource: notesID, URL: issuer + "/introspect", Key: notesKey}
+	if notesHTTP.Config.Handler, err = notes.Handler(pool, v, in, log); err != nil {
 		t.Fatal(err)
 	}
 	notesHTTP.Start()
 	t.Cleanup(notesHTTP.Close)
 
 	return &system{t: t, notes: notesID,
-		agent: &agent.Client{ID: "assistant", Key: jwk, RedirectURI: callback, HTTP: &http.Client{}}}
+		agent: &agent.Client{ID: "assistant", Key: jwk, ProofKey: proofKey, RedirectURI: callback, HTTP: &http.Client{}}}
 }
 
 // authorize runs discovery, consent and the code exchange.
@@ -110,7 +120,10 @@ func (s *system) authorize(user *agent.ScriptedUser, scopes ...string) (*agent.S
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	a := s.agent.Begin(server, scopes...)
+	a, err := s.agent.Begin(server, scopes...)
+	if err != nil {
+		s.t.Fatal(err)
+	}
 	params, err := user.Decide(ctx, a.URL, callback)
 	if err != nil {
 		s.t.Fatal(err)
@@ -203,7 +216,10 @@ func TestClientRejectsAResponseFromAnotherServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := s.agent.Begin(server, notes.ScopeRead)
+	a, err := s.agent.Begin(server, notes.ScopeRead)
+	if err != nil {
+		t.Fatal(err)
+	}
 	user := &agent.ScriptedUser{Username: "alice", Password: "pw", Approve: true}
 	params, err := user.Decide(t.Context(), a.URL, callback)
 	if err != nil {

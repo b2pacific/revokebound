@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 )
 
 // Main runs a command until it returns or the process is told to stop.
@@ -67,4 +70,34 @@ func Serve(ctx context.Context, log *slog.Logger, addr string, h http.Handler) e
 		return err
 	}
 	return nil
+}
+
+// Every runs a housekeeping job each minute until the context ends.
+func Every(ctx context.Context, log *slog.Logger, name string, job func(context.Context) error) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if err := job(ctx); err != nil && ctx.Err() == nil {
+				log.Error("job failed", "job", name, "error", err)
+			}
+		}
+	}
+}
+
+// Key reads a private key in JWK format from the file named by an environment
+// variable.
+func Key(name string) (jose.JSONWebKey, error) {
+	var key jose.JSONWebKey
+	raw, err := Secret(name)
+	if err != nil {
+		return key, err
+	}
+	if json.Unmarshal([]byte(raw), &key) != nil || key.IsPublic() || !key.Valid() {
+		return key, fmt.Errorf("%s does not hold a private JWK", name) // never quote the content
+	}
+	return key, nil
 }

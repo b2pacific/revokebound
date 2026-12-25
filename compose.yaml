@@ -60,6 +60,7 @@ services:
       ISSUER: http://localhost:9400
       RESOURCE: http://localhost:9401/mcp
       DATABASE_URL_FILE: /run/secrets-app/database_url
+      RESOURCE_KEY_FILE: /run/secrets-app/key.jwk
       SEED_OWNER: user-alice
     volumes: ["secrets-notes:/run/secrets-app:ro"]
     read_only: true

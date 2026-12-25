@@ -12,7 +12,7 @@ import (
 )
 
 // Verifier checks access tokens locally: signature, type, issuer, audience,
-// lifetime and actor chain. It cannot see revocation.
+// lifetime and actor chain. It cannot see revocation; Introspector can.
 type Verifier struct {
 	issuer   string
 	resource string

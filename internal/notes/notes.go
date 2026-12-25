@@ -8,11 +8,14 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/b2pacific/revokebound/dpop"
+	"github.com/b2pacific/revokebound/internal/replay"
 	"github.com/b2pacific/revokebound/resource"
 )
 
@@ -53,15 +56,17 @@ type service struct {
 	log  *slog.Logger
 }
 
-// Handler returns the MCP server, protected by the verifier.
-func Handler(pool *pgxpool.Pool, verifier *resource.Verifier, log *slog.Logger) (http.Handler, error) {
+// Handler returns the MCP server, protected by tokens from an authorization
+// server.
+func Handler(pool *pgxpool.Pool, verifier *resource.Verifier, introspector *resource.Introspector, log *slog.Logger) (http.Handler, error) {
 	s := &service{pool: pool, log: log}
 	server := mcp.NewServer(&mcp.Implementation{Name: "revokebound-notes", Version: "0.1.0"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_notes", Description: "List the user's most recent notes.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, s.list)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_note", Description: "Create a note for the user."}, s.create)
-	guard := &resource.Guard{Verifier: verifier, Name: "Notes",
-		Tools: resource.ToolScopes{"list_notes": ScopeRead, "create_note": ScopeWrite}}
+	guard := &resource.Guard{Verifier: verifier, Introspector: introspector, Name: "Notes", Log: log,
+		Proofs: &dpop.Verifier{Replay: replay.Store{Pool: pool}, Now: time.Now},
+		Tools:  resource.ToolScopes{"list_notes": ScopeRead, "create_note": ScopeWrite}}
 	return guard.Handler(server)
 }
 

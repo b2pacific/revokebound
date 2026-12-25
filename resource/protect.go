@@ -5,19 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
+	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/token"
 )
 
@@ -35,9 +35,15 @@ type ToolScopes map[string]string
 
 // Guard protects one MCP server.
 type Guard struct {
-	Verifier *Verifier
-	Tools    ToolScopes
-	Name     string // shown to users as the resource name
+	Verifier     *Verifier
+	Introspector *Introspector
+	Proofs       *dpop.Verifier
+	// AllowBearer also accepts tokens that are not bound to a key. Whoever
+	// steals such a token can use it until it expires or is revoked.
+	AllowBearer bool
+	Tools       ToolScopes
+	Name        string // shown to users as the resource name
+	Log         *slog.Logger
 }
 
 // MetadataPath returns the path of the Protected Resource Metadata document
@@ -52,6 +58,9 @@ func MetadataPath(resource string) (string, error) {
 
 // Handler serves the MCP server at its resource path, with its metadata.
 func (g *Guard) Handler(server *mcp.Server) (http.Handler, error) {
+	if g.Verifier == nil || g.Introspector == nil || g.Proofs == nil || g.Log == nil {
+		return nil, errors.New("verifier, introspector, proofs and log are required")
+	}
 	res, err := url.Parse(g.Verifier.resource)
 	if err != nil {
 		return nil, err
@@ -66,19 +75,20 @@ func (g *Guard) Handler(server *mcp.Server) (http.Handler, error) {
 	inner := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxBody,
 			PropagateRequestCancellation: true})
-	bearer := auth.RequireBearerToken(g.verify, &auth.RequireBearerTokenOptions{
-		ResourceMetadataURL: metadataURL,
-		ClockSkew:           token.ClockSkew,
-	})
+	toSDK := auth.RequireBearerToken(tokenInfo, &auth.RequireBearerTokenOptions{ClockSkew: token.ClockSkew})
+	protected := g.authenticate(metadataURL, toSDK(g.challengeScope(metadataURL, inner)))
 
 	mux := http.NewServeMux()
-	mux.Handle(res.Path, http.NewCrossOriginProtection().Handler(bearer(g.challengeScope(metadataURL, inner))))
+	mux.Handle(res.Path, http.NewCrossOriginProtection().Handler(protected))
 	mux.Handle(path, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               g.Verifier.resource,
 		ResourceName:           g.Name,
 		AuthorizationServers:   []string{g.Verifier.issuer},
 		ScopesSupported:        g.Tools.scopes(),
 		BearerMethodsSupported: []string{"header"},
+
+		DPOPSigningAlgValuesSupported: []string{dpop.Algorithm},
+		DPOPBoundAccessTokensRequired: !g.AllowBearer,
 	}))
 	return mux, nil
 }
@@ -94,20 +104,6 @@ func (t ToolScopes) scopes() []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-func (g *Guard) verify(ctx context.Context, raw string, _ *http.Request) (*auth.TokenInfo, error) {
-	c, err := g.Verifier.Verify(ctx, raw)
-	if errors.Is(err, token.ErrInvalid) {
-		return nil, fmt.Errorf("%w: %w", auth.ErrInvalidToken, err)
-	}
-	if err != nil {
-		return nil, err // answered with 500, without details
-	}
-	return &auth.TokenInfo{
-		UserID: c.Subject, Scopes: c.Scopes(), Expiration: time.Unix(c.Expiry, 0),
-		Extra: map[string]any{claimsKey: c},
-	}, nil
 }
 
 // challengeScope answers a tool call that lacks its scope with the HTTP 403
@@ -136,8 +132,7 @@ func (g *Guard) challengeScope(metadataURL string, next http.Handler) http.Handl
 			scope, known := g.Tools[msg.Params.Name]
 			c := claims(auth.TokenInfoFromContext(r.Context()))
 			if known && (c == nil || !c.HasScope(scope)) {
-				w.Header().Set("WWW-Authenticate", fmt.Sprintf(
-					"Bearer error=%q, scope=%q, resource_metadata=%q", "insufficient_scope", scope, metadataURL))
+				g.challenge(w, metadataURL, "insufficient_scope", scope)
 				http.Error(w, "insufficient scope", http.StatusForbidden)
 				return
 			}

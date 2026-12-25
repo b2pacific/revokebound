@@ -3,6 +3,8 @@ package agent
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -17,19 +19,26 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
-)
 
-const assertionTTL = time.Minute
+	"github.com/b2pacific/revokebound/dpop"
+	"github.com/b2pacific/revokebound/internal/assertion"
+)
 
 // Client is an agent with its own identity: a client ID and a private key.
 type Client struct {
 	ID          string
-	Key         jose.JSONWebKey // private, ES256
+	Key         jose.JSONWebKey // private, ES256; proves who the agent is
+	ProofKey    jose.JSONWebKey // private, ES256; its tokens are bound to this key
 	RedirectURI string
 	HTTP        *http.Client
+}
+
+// NewProofKey makes a key for DPoP. It can live and die with the process.
+func NewProofKey() (jose.JSONWebKey, error) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return jose.JSONWebKey{Key: k}, err
 }
 
 // Server is what discovery found out about an MCP server.
@@ -92,16 +101,20 @@ type Authorization struct {
 }
 
 // Begin prepares an authorization request for the given permissions.
-func (c *Client) Begin(server *Server, scopes ...string) *Authorization {
+func (c *Client) Begin(server *Server, scopes ...string) (*Authorization, error) {
+	jkt, err := dpop.Thumbprint(c.ProofKey)
+	if err != nil {
+		return nil, err
+	}
 	a := &Authorization{server: server, state: rand.Text(), verifier: rand.Text() + rand.Text()}
 	sum := sha256.Sum256([]byte(a.verifier))
 	q := url.Values{
 		"response_type": {"code"}, "client_id": {c.ID}, "redirect_uri": {c.RedirectURI},
 		"resource": {server.Resource}, "scope": {strings.Join(scopes, " ")}, "state": {a.state},
-		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}, "dpop_jkt": {jkt},
 	}
 	a.URL = server.Auth.AuthorizationEndpoint + "?" + q.Encode()
-	return a
+	return a, nil
 }
 
 // ErrDenied means the user refused.
@@ -111,6 +124,7 @@ var ErrDenied = errors.New("the user denied the request")
 // than were requested.
 type Token struct {
 	AccessToken string `json:"access_token"`
+	Type        string `json:"token_type"`
 	Scope       string `json:"scope"`
 	ExpiresIn   int    `json:"expires_in"`
 }
@@ -137,17 +151,19 @@ func (c *Client) Finish(ctx context.Context, a *Authorization, callback url.Valu
 }
 
 func (c *Client) token(ctx context.Context, server *Server, form url.Values) (*Token, error) {
-	assertion, err := c.assertion(server.Auth.Issuer)
+	if err := assertion.AddTo(form, c.ID, c.Key, server.Auth.Issuer, time.Now()); err != nil {
+		return nil, err
+	}
+	proof, err := dpop.NewProof(c.ProofKey, http.MethodPost, server.Auth.TokenEndpoint, "", time.Now())
 	if err != nil {
 		return nil, err
 	}
-	form.Set("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
-	form.Set("client_assertion", assertion)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.Auth.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set(dpop.Header, proof)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err
@@ -163,19 +179,11 @@ func (c *Client) token(ctx context.Context, server *Server, form url.Values) (*T
 	if resp.StatusCode != http.StatusOK || out.AccessToken == "" {
 		return nil, fmt.Errorf("token request refused: status %d, error %q", resp.StatusCode, out.Error)
 	}
-	return &out.Token, nil
-}
-
-// assertion proves the agent's identity to one authorization server, once.
-func (c *Client) assertion(issuer string) (string, error) {
-	s, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: c.Key},
-		(&jose.SignerOptions{}).WithType("client-authentication+jwt"))
-	if err != nil {
-		return "", err
+	// An unbound token would work for anyone who steals it. Do not settle for one.
+	if !strings.EqualFold(out.Type, "DPoP") {
+		return nil, fmt.Errorf("expected a DPoP token, got %q", out.Type)
 	}
-	now := time.Now()
-	return jwt.Signed(s).Claims(jwt.Claims{Issuer: c.ID, Subject: c.ID, Audience: jwt.Audience{issuer}, ID: rand.Text(),
-		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(assertionTTL))}).Serialize()
+	return &out.Token, nil
 }
 
 // Connect opens an MCP session that presents the token on every request.
@@ -187,23 +195,29 @@ func (c *Client) Connect(ctx context.Context, server *Server, t *Token) (*mcp.Cl
 	client := mcp.NewClient(&mcp.Implementation{Name: c.ID, Version: "0.1.0"}, nil)
 	return client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: server.Resource, DisableStandaloneSSE: true, MaxRetries: -1,
-		HTTPClient: &http.Client{Transport: &bearerTransport{base, server.Resource, t.AccessToken}, Timeout: 30 * time.Second},
+		HTTPClient: &http.Client{Transport: &tokenTransport{base, server.Resource, t.AccessToken, c.ProofKey}, Timeout: 30 * time.Second},
 	}, nil)
 }
 
-// bearerTransport adds the token to requests for its own resource only, so a
+// tokenTransport adds the token and a fresh proof to requests for its own resource only, so a
 // redirect cannot carry it elsewhere.
-type bearerTransport struct {
+type tokenTransport struct {
 	base     http.RoundTripper
 	resource string
 	token    string
+	proofKey jose.JSONWebKey
 }
 
-func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.String() != t.resource {
 		return nil, errors.New("refusing to send the token to another address")
 	}
+	proof, err := dpop.NewProof(t.proofKey, req.Method, t.resource, t.token, time.Now())
+	if err != nil {
+		return nil, err
+	}
 	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "Bearer "+t.token)
+	req.Header.Set("Authorization", "DPoP "+t.token)
+	req.Header.Set(dpop.Header, proof)
 	return t.base.RoundTrip(req)
 }
