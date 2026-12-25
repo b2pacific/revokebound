@@ -86,7 +86,7 @@ func newHarness(t *testing.T) *harness {
 		Clients: []Client{
 			client("assistant", "Assistant", map[string][]string{notes: {"notes:read", "notes:write"}}),
 			client("other", "Other", map[string][]string{notes: {"notes:read"}, calendar: {"calendar:read"}}),
-			client("researcher", "Research Helper", map[string][]string{notes: {"notes:read"}}),
+			client("researcher", "Research Helper", map[string][]string{notes: {"notes:read", "notes:write"}}),
 			client("d1", "D1", map[string][]string{notes: {"notes:read"}}),
 			client("d2", "D2", map[string][]string{notes: {"notes:read"}}),
 			client("d3", "D3", map[string][]string{notes: {"notes:read"}}),

@@ -245,3 +245,18 @@ func TestConsentNamesTheAgentsThatMayReceiveAuthority(t *testing.T) {
 		t.Error("the consent page does not mention the sub-agent")
 	}
 }
+
+// The sub-agent's own ceiling is a second limit, next to what the parent holds.
+func TestDelegationStaysWithinTheSubAgentsCeiling(t *testing.T) {
+	h := newHarness(t)
+	key := h.newProofKey()
+	parent := h.requestToken(h.codeForm("assistant", h.approve("notes:read", "notes:write"))).AccessToken
+	child := h.delegate("assistant", h.dpop, parent, "researcher", key, "notes:read notes:write")
+	if child.Scope != "notes:read notes:write" {
+		t.Fatalf("child = %+v", child)
+	}
+	got := h.requestTokenWith(h.offerForm("researcher", child.AccessToken, "d1", "notes:write"), dpop.Header, h.proof(key))
+	if got.Code != "invalid_scope" {
+		t.Errorf("an agent that may only read was offered writing: %+v", got)
+	}
+}
