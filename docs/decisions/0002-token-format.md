@@ -1,6 +1,6 @@
 # 2. JWT access tokens, plus introspection
 
-**Status:** accepted (introspection arrives in milestone 2)
+**Status:** accepted
 
 **Options.** Opaque tokens with introspection; JWTs checked locally; JWTs with
 introspection.
