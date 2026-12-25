@@ -24,6 +24,7 @@ func TestOnlyPublicAddressesMayBeFetched(t *testing.T) {
 		"127.0.0.1": false, "::1": false, "10.1.2.3": false, "172.16.0.1": false, "192.168.1.1": false,
 		"169.254.169.254": false, "fe80::1": false, "fd00::1": false, "100.64.0.1": false, "0.0.0.0": false, "::": false,
 		"224.0.0.1": false, "255.255.255.255": false, "240.0.0.1": false, "64:ff9b::a9fe:a9fe": false, "2002:7f00:1::": false,
+		"::ffff:100.64.0.1": false, "::ffff:127.0.0.1": false, "::ffff:93.184.216.34": true,
 	} {
 		if got := publicAddr(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("publicAddr(%s) = %t", addr, got)

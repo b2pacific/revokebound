@@ -62,7 +62,7 @@ func newClientDocuments(now func() time.Time, allowed func(netip.Addr) bool) *cl
 		// This sees the address actually being connected to, after DNS, so a
 		// name that changes between a check and the connection gains nothing.
 		ap, err := netip.ParseAddrPort(address)
-		if err != nil || !allowed(ap.Addr().Unmap()) {
+		if err != nil || !allowed(ap.Addr()) {
 			return errors.New("address not allowed")
 		}
 		return nil
@@ -91,6 +91,7 @@ var specialUse = func() []netip.Prefix {
 
 // publicAddr reports whether an address is on the public internet.
 func publicAddr(a netip.Addr) bool {
+	a = a.Unmap() // IPv4 written as IPv6
 	return a.IsGlobalUnicast() && !a.IsPrivate() &&
 		!slices.ContainsFunc(specialUse, func(p netip.Prefix) bool { return p.Contains(a) })
 }
