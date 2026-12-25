@@ -4,7 +4,7 @@ Each milestone leaves a working, tested system.
 
 | # | Milestone | Status |
 |---|---|---|
-| 1 | Thin path: login, consent, PKCE, JWT access token, read and write tools, scripted agent, Compose, CI | in progress |
+| 1 | Thin path: login, consent, PKCE, JWT access token, read and write tools, scripted agent, Compose, CI | done |
 | 2 | Binding: DPoP, introspection on every call, refresh tokens, attack tests | planned |
 | 3 | Delegation: token exchange to a sub-agent, narrowing, visible chain | planned |
 | 4 | Revocation: subtree revoke, write fence, race and lost-fence tests | planned |
