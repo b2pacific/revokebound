@@ -20,8 +20,13 @@ func TestFooledAgentIsLimitedByItsGrant(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := start(t)
 			ctx := t.Context()
-			if err := notes.SeedInjected(ctx, s.db, "user-alice"); err != nil {
-				t.Fatal(err)
+			for range 2 { // as when the demo server restarts: still one note
+				if err := notes.SeedInjected(ctx, s.db, "user-alice"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n := s.count(); n != 3 {
+				t.Fatalf("%d notes, want the 2 seeded ones and the injected one", n)
 			}
 			if err := notes.Seed(ctx, s.db, "user-bob"); err != nil {
 				t.Fatal(err)

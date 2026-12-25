@@ -55,7 +55,35 @@ func TestRefusalsGoBackToTheModel(t *testing.T) {
 	if err := converse(ctx, claude, session); err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(bodies[0], `"fallbacks":"default"`) {
+		t.Errorf("the request has no fallback for a declined answer: %s", bodies[0])
+	}
 	if len(bodies) != 2 || !strings.Contains(bodies[1], "not covered by the grant") || !strings.Contains(bodies[1], `"is_error":true`) {
 		t.Errorf("requests = %q", bodies)
+	}
+}
+
+func TestAnUnfinishedAnswerIsAnError(t *testing.T) {
+	ctx := t.Context()
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil).Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	for _, reason := range []string{"max_tokens", "refusal"} {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6",
+				"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"`+reason+`","content":[{"type":"text","text":"You have"}]}`)
+		}))
+		claude := anthropic.NewClient(option.WithBaseURL(api.URL), option.WithAPIKey("test"), option.WithMaxRetries(0))
+		if err := converse(ctx, claude, session); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("%s: err = %v", reason, err)
+		}
+		api.Close()
 	}
 }
