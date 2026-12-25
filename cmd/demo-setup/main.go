@@ -69,6 +69,10 @@ func run(root string) error {
 	if err != nil {
 		return err
 	}
+	subKeys, subKey, err := newKey("researcher-1")
+	if err != nil {
+		return err
+	}
 	notesKeys, notesKey, err := newKey("notes-1")
 	if err != nil {
 		return err
@@ -85,7 +89,9 @@ func run(root string) error {
 		Clients: []authserver.Client{{ID: "assistant", Name: "Demo Assistant",
 			RedirectURIs: []string{"http://localhost:9402/callback"},
 			Keys:         agentKeys,
-			Allowed:      map[string][]string{notesID: {notes.ScopeRead, notes.ScopeWrite}}}},
+			Allowed:      map[string][]string{notesID: {notes.ScopeRead, notes.ScopeWrite}},
+			DelegatesTo:  []string{"researcher"}},
+			{ID: "researcher", Name: "Research Helper", Keys: subKeys, Allowed: map[string][]string{notesID: {notes.ScopeRead}}}},
 		Users: []authserver.User{{ID: "user-alice", Username: "alice", PasswordHash: string(hash)}},
 	}, "", "  ")
 	if err != nil {
@@ -104,6 +110,7 @@ func run(root string) error {
 		{"notes", "database_url", dsn("notes", notesPW), serviceUID},
 		{"notes", "key.jwk", notesKey, serviceUID},
 		{"agent", "assistant.jwk", agentKey, serviceUID},
+		{"researcher", "researcher.jwk", subKey, serviceUID},
 		{"user", "password", userPW, serviceUID},
 		{"authserver", "database_url", dsn("auth", authPW), serviceUID},
 		{"authserver", "key_encryption_key", base64.StdEncoding.EncodeToString(kek), serviceUID},

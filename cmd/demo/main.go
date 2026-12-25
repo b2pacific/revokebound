@@ -63,20 +63,24 @@ func scenario(ctx context.Context, browser bool) error {
 	if err != nil {
 		return err
 	}
-	client, err := newAgent()
+	assistant, err := newAgent("assistant", "AGENT_KEY_FILE")
+	if err != nil {
+		return err
+	}
+	researcher, err := newAgent("researcher", "RESEARCHER_KEY_FILE")
 	if err != nil {
 		return err
 	}
 
-	step("The agent calls the notes server without a token and is told where to get one")
-	server, err := discover(ctx, client, resource)
+	step("The assistant calls the notes server without a token and is told where to get one")
+	server, err := discover(ctx, assistant, resource)
 	if err != nil {
 		return err
 	}
 	fmt.Println("  authorization server:", server.Auth.Issuer)
 
-	step("The agent asks for permission to read notes, and nothing else")
-	auth, err := client.Begin(server, notes.ScopeRead)
+	step("The assistant asks for permission to read and create notes")
+	auth, err := assistant.Begin(server, notes.ScopeRead, notes.ScopeWrite)
 	if err != nil {
 		return err
 	}
@@ -84,7 +88,7 @@ func scenario(ctx context.Context, browser bool) error {
 	if err != nil {
 		return err
 	}
-	tok, err := client.Finish(ctx, auth, params)
+	tok, err := assistant.Finish(ctx, auth, params)
 	if errors.Is(err, agent.ErrDenied) {
 		fmt.Println("  You refused, so the agent has no token and can do nothing.")
 		return nil
@@ -95,16 +99,62 @@ func scenario(ctx context.Context, browser bool) error {
 	if err := show(tok.AccessToken); err != nil {
 		return err
 	}
+	if tok.Scope != notes.ScopeRead+" "+notes.ScopeWrite {
+		fmt.Println("  You removed a permission. The rest of the demo needs both, so it stops here.")
+		return nil
+	}
 
-	session, err := client.Connect(ctx, server, tok)
+	step("The assistant hands reading, and only reading, to a research helper")
+	handOff, err := assistant.Delegate(ctx, server, tok, "researcher", notes.ScopeRead)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = session.Close() }()
+	subTok, err := researcher.Accept(ctx, server, handOff)
+	if err != nil {
+		return err
+	}
+	if err := show(subTok.AccessToken); err != nil {
+		return err
+	}
+	main, err := assistant.Connect(ctx, server, tok)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = main.Close() }()
+	sub, err := researcher.Connect(ctx, server, subTok)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sub.Close() }()
 
-	step("The agent reads the user's notes: allowed")
+	step("The helper reads the user's notes: allowed")
+	if err := list(ctx, sub); err != nil {
+		return err
+	}
+
+	step("The helper tries to create a note: refused, because it was only given reading")
+	err = create(ctx, sub, "Unapproved")
+	if err == nil {
+		return errors.New("the server allowed a call outside the delegation")
+	}
+	fmt.Println("  server said:", err)
+
+	step("The assistant creates a note: allowed")
+	if err := create(ctx, main, "Summary"); err != nil {
+		return err
+	}
+	fmt.Println("  created")
+
+	step("A thief copies the assistant's token: refused, because it lacks the DPoP key")
+	return replay(ctx, resource, tok.AccessToken)
+}
+
+func list(ctx context.Context, session *mcp.ClientSession) error {
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_notes", Arguments: map[string]any{}})
 	if err != nil {
+		return err
+	}
+	if err := toolError(res); err != nil {
 		return err
 	}
 	out, err := json.Marshal(res.StructuredContent)
@@ -112,17 +162,28 @@ func scenario(ctx context.Context, browser bool) error {
 		return err
 	}
 	fmt.Println(" ", string(out))
+	return nil
+}
 
-	step("The agent tries to create a note: refused, because nobody approved that")
-	_, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "create_note",
-		Arguments: map[string]any{"title": "Unapproved", "body": "This must not be saved."}})
-	if err == nil {
-		return errors.New("the server allowed a call outside the grant")
+func create(ctx context.Context, session *mcp.ClientSession, title string) error {
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "create_note",
+		Arguments: map[string]any{"title": title, "body": "Written by an agent."}})
+	if err != nil {
+		return err
 	}
-	fmt.Println("  server said:", err)
+	return toolError(res)
+}
 
-	step("A thief copies the access token and tries it: refused, because it lacks the agent's DPoP key")
-	return replay(ctx, resource, tok.AccessToken)
+func toolError(res *mcp.CallToolResult) error {
+	if !res.IsError {
+		return nil
+	}
+	for _, c := range res.Content {
+		if text, ok := c.(*mcp.TextContent); ok {
+			return errors.New(text.Text)
+		}
+	}
+	return errors.New("the tool failed")
 }
 
 // replay presents the token the way a thief would have to: without the key.
@@ -151,8 +212,8 @@ func replay(ctx context.Context, resource, raw string) error {
 	return nil
 }
 
-func newAgent() (*agent.Client, error) {
-	key, err := service.Key("AGENT_KEY_FILE")
+func newAgent(id, keyFile string) (*agent.Client, error) {
+	key, err := service.Key(keyFile)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +221,7 @@ func newAgent() (*agent.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &agent.Client{ID: "assistant", Key: key, ProofKey: proofKey, RedirectURI: redirectURI, HTTP: &http.Client{Timeout: 10 * time.Second}}, nil
+	return &agent.Client{ID: id, Key: key, ProofKey: proofKey, RedirectURI: redirectURI, HTTP: &http.Client{Timeout: 10 * time.Second}}, nil
 }
 
 // discover retries for a while, because the servers may still be starting.

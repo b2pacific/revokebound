@@ -6,7 +6,7 @@ Each milestone leaves a working, tested system.
 |---|---|---|
 | 1 | Thin path: login, consent, PKCE, JWT access token, read and write tools, scripted agent, Compose, CI | done |
 | 2 | Binding: DPoP, introspection on every call, refresh tokens, attack tests | done |
-| 3 | Delegation: token exchange to a sub-agent, narrowing, visible chain | planned |
+| 3 | Delegation: token exchange to a sub-agent, narrowing, visible chain | done |
 | 4 | Revocation: subtree revoke, write fence, race and lost-fence tests | planned |
 | 5 | Audit and key rotation: hash chain, viewer, checkpoints, rotation | planned |
 | 6 | Interoperability: Client ID Metadata Documents, external OIDC login | planned |

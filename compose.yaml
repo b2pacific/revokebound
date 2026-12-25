@@ -15,6 +15,7 @@ services:
       - secrets-authserver:/secrets/authserver
       - secrets-notes:/secrets/notes
       - secrets-agent:/secrets/agent
+      - secrets-researcher:/secrets/researcher
       - secrets-user:/secrets/user
 
   postgres:
@@ -77,9 +78,11 @@ services:
     environment:
       RESOURCE: http://localhost:9401/mcp
       AGENT_KEY_FILE: /run/secrets-agent/assistant.jwk
+      RESEARCHER_KEY_FILE: /run/secrets-researcher/researcher.jwk # this container plays both agents
       USER_PASSWORD_FILE: /run/secrets-user/password # used by the scripted user only
     volumes:
       - secrets-agent:/run/secrets-agent:ro
+      - secrets-researcher:/run/secrets-researcher:ro
       - secrets-user:/run/secrets-user:ro
     read_only: true
     cap_drop: [ALL]
@@ -90,4 +93,5 @@ volumes:
   secrets-authserver:
   secrets-notes:
   secrets-agent:
+  secrets-researcher:
   secrets-user:
