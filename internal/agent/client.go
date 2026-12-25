@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -25,6 +26,10 @@ import (
 	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/internal/assertion"
 )
+
+// refreshBefore is how early a token is replaced, so that it does not expire on
+// the way to the server.
+const refreshBefore = 30 * time.Second
 
 // Client is an agent with its own identity: a client ID and a private key.
 type Client struct {
@@ -127,6 +132,9 @@ type Token struct {
 	Type        string `json:"token_type"`
 	Scope       string `json:"scope"`
 	ExpiresIn   int    `json:"expires_in"`
+	// RefreshToken gets the next access token without asking the user again.
+	RefreshToken string    `json:"refresh_token"`
+	Expires      time.Time `json:"-"`
 }
 
 // Finish checks the callback parameters and redeems the code.
@@ -183,10 +191,25 @@ func (c *Client) token(ctx context.Context, server *Server, form url.Values) (*T
 	if !strings.EqualFold(out.Type, "DPoP") {
 		return nil, fmt.Errorf("expected a DPoP token, got %q", out.Type)
 	}
+	out.Expires = time.Now().Add(time.Duration(out.ExpiresIn) * time.Second)
 	return &out.Token, nil
 }
 
-// Connect opens an MCP session that presents the token on every request.
+// Refresh gets a new access token under the same grant.
+func (c *Client) Refresh(ctx context.Context, server *Server, t *Token) (*Token, error) {
+	next, err := c.token(ctx, server, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {t.RefreshToken},
+		"scope": {t.Scope}, "resource": {server.Resource}})
+	if err != nil {
+		return nil, err
+	}
+	if next.RefreshToken == "" {
+		next.RefreshToken = t.RefreshToken // the server kept the old one valid
+	}
+	return next, nil
+}
+
+// Connect opens an MCP session that presents the token on every request and
+// refreshes it when it is about to expire.
 func (c *Client) Connect(ctx context.Context, server *Server, t *Token) (*mcp.ClientSession, error) {
 	base := c.HTTP.Transport
 	if base == nil {
@@ -195,29 +218,48 @@ func (c *Client) Connect(ctx context.Context, server *Server, t *Token) (*mcp.Cl
 	client := mcp.NewClient(&mcp.Implementation{Name: c.ID, Version: "0.1.0"}, nil)
 	return client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: server.Resource, DisableStandaloneSSE: true, MaxRetries: -1,
-		HTTPClient: &http.Client{Transport: &tokenTransport{base, server.Resource, t.AccessToken, c.ProofKey}, Timeout: 30 * time.Second},
+		HTTPClient: &http.Client{Transport: &tokenTransport{base: base, client: c, server: server, token: t}, Timeout: 30 * time.Second},
 	}, nil)
 }
 
 // tokenTransport adds the token and a fresh proof to requests for its own resource only, so a
 // redirect cannot carry it elsewhere.
 type tokenTransport struct {
-	base     http.RoundTripper
-	resource string
-	token    string
-	proofKey jose.JSONWebKey
+	base   http.RoundTripper
+	client *Client
+	server *Server
+
+	mu    sync.Mutex // held during a refresh, so concurrent calls share one
+	token *Token
+}
+
+func (t *tokenTransport) accessToken(ctx context.Context) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.token.RefreshToken != "" && time.Until(t.token.Expires) < refreshBefore {
+		next, err := t.client.Refresh(ctx, t.server, t.token)
+		if err != nil {
+			return "", err
+		}
+		t.token = next
+	}
+	return t.token.AccessToken, nil
 }
 
 func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.String() != t.resource {
+	if req.URL.String() != t.server.Resource {
 		return nil, errors.New("refusing to send the token to another address")
 	}
-	proof, err := dpop.NewProof(t.proofKey, req.Method, t.resource, t.token, time.Now())
+	raw, err := t.accessToken(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	proof, err := dpop.NewProof(t.client.ProofKey, req.Method, t.server.Resource, raw, time.Now())
 	if err != nil {
 		return nil, err
 	}
 	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "DPoP "+t.token)
+	req.Header.Set("Authorization", "DPoP "+raw)
 	req.Header.Set(dpop.Header, proof)
 	return t.base.RoundTrip(req)
 }

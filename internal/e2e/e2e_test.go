@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -232,5 +233,22 @@ func TestClientRejectsAResponseFromAnotherServer(t *testing.T) {
 			t.Errorf("a response with another %s was accepted", name)
 		}
 		params.Set(change[0], old)
+	}
+}
+
+func TestSessionOutlivesItsAccessToken(t *testing.T) {
+	s := start(t)
+	server, tok, err := s.authorize(&agent.ScriptedUser{Username: "alice", Password: "pw", Approve: true}, notes.ScopeRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok.AccessToken, tok.Expires = "expired", time.Now()
+	session, err := s.agent.Connect(t.Context(), server, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	if n := len(s.list(session)); n != 2 {
+		t.Errorf("%d notes, want 2", n)
 	}
 }

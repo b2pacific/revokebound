@@ -19,10 +19,11 @@ import (
 )
 
 type tokenResponse struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int64  `json:"expires_in"`
-	Scope       string `json:"scope"`
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int64  `json:"expires_in"`
+	Scope        string `json:"scope"`
+	RefreshToken string `json:"refresh_token,omitempty"`
 }
 
 // grant is what a user allowed one client to do.
@@ -71,6 +72,8 @@ func (s *Server) issueToken(r *http.Request) (*tokenResponse, error) {
 	switch r.PostForm.Get("grant_type") {
 	case "authorization_code":
 		return s.exchangeCode(r.Context(), client, r.PostForm, jkt)
+	case "refresh_token":
+		return s.refresh(r.Context(), client, r.PostForm, jkt)
 	case "":
 		return nil, badRequest("invalid_request", "grant_type is missing")
 	default:
@@ -79,7 +82,7 @@ func (s *Server) issueToken(r *http.Request) (*tokenResponse, error) {
 }
 
 // checkProof verifies the request's DPoP proof and returns the thumbprint of its
-// key, or "" if there is no proof. mint decides whether one is needed.
+// key, or "" if there is no proof. checkTarget decides whether one is needed.
 func (s *Server) checkProof(r *http.Request) (string, error) {
 	if len(r.Header.Values(dpop.Header)) == 0 {
 		return "", nil
@@ -142,16 +145,16 @@ func (s *Server) exchangeCode(ctx context.Context, client *Client, form url.Valu
 		// OAuth 2.1 drops redirect_uri here, but it must match when it is sent.
 		case form.Has("redirect_uri") && form.Get("redirect_uri") != redirectURI:
 			refusal = badRequest("invalid_grant", "redirect_uri does not match")
-		case form.Get("resource") != g.resource:
-			refusal = badRequest("invalid_target", "resource must be the one the user approved")
-		case jkt == "" && !s.bearerAllowed(g.resource):
-			refusal = badRequest("invalid_dpop_proof", "this resource requires a DPoP proof")
+		default:
+			refusal = s.checkTarget(form, &g, jkt)
 		}
 		if refusal != nil {
-			return s.audit(ctx, tx, auditEvent{event: "token.refused", userID: g.userID, clientID: client.ID, grantID: g.id,
-				detail: map[string]any{"error": refusal.Error()}})
+			return s.auditRefusal(ctx, tx, &g, refusal)
 		}
-		resp, err = s.mint(ctx, tx, &g, jkt)
+		if resp, err = s.mint(ctx, tx, &g, jkt); err != nil {
+			return err
+		}
+		resp.RefreshToken, err = newRefreshToken(ctx, tx, g.id)
 		return err
 	})
 	if err != nil {
@@ -160,9 +163,22 @@ func (s *Server) exchangeCode(ctx context.Context, client *Client, form url.Valu
 	return resp, refusal
 }
 
-func (s *Server) bearerAllowed(resource string) bool {
-	r := s.cfg.resource(resource)
-	return r != nil && r.AllowBearer
+// checkTarget checks that a token request is for the grant's own resource, and
+// that the token will be bound to a key if that resource demands it.
+func (s *Server) checkTarget(form url.Values, g *grant, jkt string) error {
+	res := s.cfg.resource(g.resource)
+	switch {
+	case res == nil || form.Get("resource") != g.resource:
+		return badRequest("invalid_target", "resource must be the one the user approved")
+	case jkt == "" && !res.AllowBearer:
+		return badRequest("invalid_dpop_proof", "this resource requires a DPoP proof")
+	}
+	return nil
+}
+
+func (s *Server) auditRefusal(ctx context.Context, tx pgx.Tx, g *grant, refusal error) error {
+	return s.audit(ctx, tx, auditEvent{event: "token.refused", userID: g.userID, clientID: g.clientID, grantID: g.id,
+		detail: map[string]any{"error": refusal.Error()}})
 }
 
 // verifyPKCE checks a code verifier against its S256 challenge (RFC 7636).

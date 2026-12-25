@@ -27,7 +27,7 @@ func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 		IntrospectionEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
 		IntrospectionEndpointAuthSigningAlgValuesSupported: []string{"ES256"},
 		ResponseTypesSupported:                             []string{"code"},
-		GrantTypesSupported:                                []string{"authorization_code"},
+		GrantTypesSupported:                                []string{"authorization_code", "refresh_token"},
 		CodeChallengeMethodsSupported:                      []string{"S256"},
 		TokenEndpointAuthMethodsSupported:                  []string{"private_key_jwt"},
 		TokenEndpointAuthSigningAlgValuesSupported:         []string{"ES256"},

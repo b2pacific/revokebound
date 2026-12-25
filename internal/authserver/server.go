@@ -131,6 +131,7 @@ func (s *Server) Purge(ctx context.Context) error {
 		"DELETE FROM access_tokens WHERE expires_at < $1",
 		"DELETE FROM dpop_proofs WHERE expires_at < $1",
 		"DELETE FROM sessions WHERE expires_at < $1",
+		"DELETE FROM refresh_tokens r USING grants g WHERE g.id = r.grant_id AND g.expires_at < $1",
 		// Used codes are kept while their grant lives, so that reuse is detected.
 		`DELETE FROM authorization_codes c USING grants g
 			WHERE g.id = c.grant_id AND c.expires_at < $1 AND g.expires_at < $1`,
