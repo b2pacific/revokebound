@@ -7,7 +7,7 @@ A user grants an agent narrow, short-lived authority to call tools on an MCP
 server. The agent can pass a smaller part of it to a sub-agent. Revoking
 stops the whole tree, including writes that are already running.
 
-> **Status: early development (milestone 5 of 7).** Not production-ready and not independently audited.
+> **Status: early development (milestone 6 of 7).** Not production-ready and not independently audited.
 
 ## What works today
 
@@ -23,6 +23,8 @@ stops the whole tree, including writes that are already running.
 - An audit log of consents, tokens, delegations and tool calls, in a hash chain,
   with a page where users see what was done in their name
 - Signing key rotation
+- Optional: login through an OpenID Connect provider, and agents that publish
+  their own metadata instead of registering
 - Per-tool enforcement on the MCP server; unclassified tools are refused
 
 The [roadmap](docs/roadmap.md) lists what comes next.
