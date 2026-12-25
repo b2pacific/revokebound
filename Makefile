@@ -7,6 +7,7 @@ export TEST_DATABASE_URL ?= postgres://postgres@127.0.0.1:$(TEST_PG_PORT)/postgr
 ## Run all tests with the race detector against a disposable PostgreSQL.
 test: test-db
 	go test -race ./...
+	cd examples/llm-agent && go test -race ./...
 
 ## Trust authentication is acceptable only because the port is bound to loopback
 ## and the server holds nothing but throwaway test databases.
@@ -22,11 +23,28 @@ test-db-stop:
 
 lint:
 	golangci-lint run
+	cd examples/llm-agent && golangci-lint run
 
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+	cd examples/llm-agent && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
-.PHONY: demo demo-injection demo-browser demo-audit demo-down
+.PHONY: bench
+BENCH_PG_NAME := revokebound-bench-pg
+BENCH_PG_PORT := 55434
+
+## Measure against a PostgreSQL with its normal durability settings, unlike the
+## one for tests, which does not wait for the disk.
+bench:
+	docker run -d --rm --name $(BENCH_PG_NAME) -e POSTGRES_HOST_AUTH_METHOD=trust \
+		-p 127.0.0.1:$(BENCH_PG_PORT):5432 postgres:18-alpine >/dev/null
+	@trap 'docker stop $(BENCH_PG_NAME) >/dev/null' EXIT; \
+	for i in $$(seq 60); do docker exec $(BENCH_PG_NAME) pg_isready -q -h 127.0.0.1 && break; sleep 0.5; done; \
+	TEST_DATABASE_URL='postgres://postgres@127.0.0.1:$(BENCH_PG_PORT)/postgres?sslmode=disable' \
+		go test -run '^$$' -bench . -benchtime 300x ./internal/e2e; \
+	go test -run '^$$' -bench . ./resource
+
+.PHONY: demo demo-injection demo-llm demo-browser demo-audit demo-down
 
 ## Build and start everything, then play the scenario with a scripted user.
 demo:
@@ -44,10 +62,17 @@ demo-injection:
 	docker compose up --build --detach --wait authserver notes
 	docker compose run --rm demo injection
 
+## Optional: Claude reads the planted note. Needs ANTHROPIC_API_KEY and costs a
+## little money. LLM_ARGS=-write also lets it create notes.
+demo-llm:
+	@test -n "$$ANTHROPIC_API_KEY" || { echo "Set ANTHROPIC_API_KEY first"; exit 1; }
+	docker compose up --build --detach --wait authserver notes
+	docker compose run --build --rm llm $(LLM_ARGS)
+
 ## Check the audit log and print its checkpoint.
 demo-audit:
 	docker compose exec authserver /authserver verify-audit
 
 ## Stop the demo and delete its data and generated secrets.
 demo-down:
-	docker compose --profile demo down --volumes
+	docker compose --profile demo --profile llm down --volumes
