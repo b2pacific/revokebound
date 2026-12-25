@@ -1,0 +1,157 @@
+// Package authserver implements the OAuth authorization server: login, consent,
+// grants and access tokens.
+package authserver
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/go-jose/go-jose/v4"
+)
+
+// Config is the static configuration of the server.
+type Config struct {
+	Issuer    string     `json:"issuer"`
+	Resources []Resource `json:"resources"`
+	Clients   []Client   `json:"clients"`
+	Users     []User     `json:"users"` // local login accounts
+}
+
+// Resource is an MCP server that accepts our tokens.
+type Resource struct {
+	ID     string  `json:"id"` // resource identifier (RFC 8707); becomes "aud"
+	Name   string  `json:"name"`
+	Scopes []Scope `json:"scopes"`
+}
+
+// Scope describes a permission. The wording on the consent page comes from
+// here, never from the agent asking for it.
+type Scope struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Writes      bool   `json:"writes"` // highlighted on the consent page
+}
+
+// Client is a registered agent.
+type Client struct {
+	ID           string              `json:"client_id"`
+	Name         string              `json:"client_name"`
+	RedirectURIs []string            `json:"redirect_uris"`
+	Keys         jose.JSONWebKeySet  `json:"jwks"`   // public keys for private_key_jwt
+	Allowed      map[string][]string `json:"scopes"` // resource ID to the most it may ever get
+}
+
+// User is a local login account.
+type User struct {
+	ID           string `json:"id"`
+	Username     string `json:"username"`
+	PasswordHash string `json:"password_hash"` // bcrypt
+}
+
+// LoadConfig reads and validates a configuration.
+func LoadConfig(r io.Reader) (*Config, error) {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	var c Config
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	return &c, c.validate()
+}
+
+func (c *Config) validate() error {
+	var errs []error
+	if err := checkURL(c.Issuer); err != nil || strings.HasSuffix(c.Issuer, "/") {
+		errs = append(errs, fmt.Errorf("issuer %q must be an HTTPS (or loopback) URL without a trailing slash", c.Issuer))
+	}
+	if u, err := url.Parse(c.Issuer); err == nil && u.Path != "" {
+		errs = append(errs, errors.New("an issuer with a path is not supported"))
+	}
+	for _, r := range c.Resources {
+		if err := checkURL(r.ID); err != nil {
+			errs = append(errs, fmt.Errorf("resource %q: %w", r.ID, err))
+		}
+		for _, s := range r.Scopes {
+			if s.Name == "" || strings.ContainsAny(s.Name, " \"\\") || s.Description == "" {
+				errs = append(errs, fmt.Errorf("resource %q: scope %q needs a valid name and a description", r.ID, s.Name))
+			}
+		}
+	}
+	for _, cl := range c.Clients {
+		if cl.ID == "" || cl.Name == "" || len(cl.Keys.Keys) == 0 {
+			errs = append(errs, fmt.Errorf("client %q needs an ID, a name and a key", cl.ID))
+		}
+		for _, k := range cl.Keys.Keys {
+			if !k.Valid() || !k.IsPublic() {
+				errs = append(errs, fmt.Errorf("client %q: jwks must hold valid public keys only", cl.ID))
+			}
+		}
+		for _, uri := range cl.RedirectURIs {
+			if err := checkURL(uri); err != nil {
+				errs = append(errs, fmt.Errorf("client %q: redirect URI %q: %w", cl.ID, uri, err))
+			}
+		}
+		for id, scopes := range cl.Allowed {
+			r := c.resource(id)
+			if r == nil {
+				errs = append(errs, fmt.Errorf("client %q: unknown resource %q", cl.ID, id))
+				continue
+			}
+			for _, s := range scopes {
+				if r.scope(s) == nil {
+					errs = append(errs, fmt.Errorf("client %q: resource %q has no scope %q", cl.ID, id, s))
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkURL accepts HTTPS anywhere, and plain HTTP on loopback only.
+func checkURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil {
+		return err
+	}
+	if u.Host == "" || u.Fragment != "" || u.RawQuery != "" || u.User != nil {
+		return errors.New("must be an absolute URL without user info, query or fragment")
+	}
+	if u.Scheme == "https" || u.Scheme == "http" && isLoopback(u.Hostname()) {
+		return nil
+	}
+	return errors.New("must use HTTPS unless it is a loopback address")
+}
+
+func isLoopback(host string) bool {
+	return host == "localhost" || net.ParseIP(host).IsLoopback()
+}
+
+func (c *Config) resource(id string) *Resource {
+	i := slices.IndexFunc(c.Resources, func(r Resource) bool { return r.ID == id })
+	if i < 0 {
+		return nil
+	}
+	return &c.Resources[i]
+}
+
+func (c *Config) client(id string) *Client {
+	i := slices.IndexFunc(c.Clients, func(cl Client) bool { return cl.ID == id })
+	if i < 0 {
+		return nil
+	}
+	return &c.Clients[i]
+}
+
+func (r *Resource) scope(name string) *Scope {
+	i := slices.IndexFunc(r.Scopes, func(s Scope) bool { return s.Name == name })
+	if i < 0 {
+		return nil
+	}
+	return &r.Scopes[i]
+}
