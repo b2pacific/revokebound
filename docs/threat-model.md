@@ -1,7 +1,6 @@
 # Threat model
 
-Covers the code as it is now (milestone 6). "Planned" means **not defended
-yet**.
+Covers the code as it is now. The last column says what is **not** defended.
 
 ## What we protect
 
@@ -34,7 +33,8 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Server tricked into calling internal addresses | Public addresses only, checked at connection time; no redirects | |
 | Clickjacking, cross-site requests | No framing, cross-origin posts refused | |
 | Malicious MCP server | Its tokens work nowhere else, and it lacks the agent's key | It can misuse what it receives |
-| Prompt injection | Permissions are enforced outside the model | **Anything harmful the granted scope allows** |
+| Prompt injection | Permissions are enforced outside the model, which never sees a token. Tested with an agent that obeys every injected instruction | **Anything harmful the grant allows**, and passing on what it read through other channels |
+| Hostile keys and oversized input | Size limits on headers, bodies and proofs; a JWT library that limits key sizes | No rate limit on the token endpoint; put one in front |
 | Compromised sub-agent | Holds only what it was handed, with its own identity and key; revocable on its own | Anything that narrower grant allows |
 | Agent delegating too widely | Only to agents on its list, shown at consent; never more than it holds | The agent chooses among them without asking again |
 | Late revocation | Every call asks the authorization server; no answer means no access | See "What revocation guarantees" |
