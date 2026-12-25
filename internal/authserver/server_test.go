@@ -31,12 +31,12 @@ const (
 
 type harness struct {
 	*Server
-	t    *testing.T
-	http *httptest.Server
-	now  time.Time
-	keys map[string]*ecdsa.PrivateKey
-	dpop jose.JSONWebKey // the agent's proof key
-	logs *bytes.Buffer
+	t          *testing.T
+	http       *httptest.Server
+	now        time.Time
+	clientKeys map[string]*ecdsa.PrivateKey
+	dpop       jose.JSONWebKey // the agent's proof key
+	logs       *bytes.Buffer
 }
 
 // newHarness starts a server with two users (alice, bob), two agents
@@ -44,7 +44,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Parallel()
 	t.Helper()
-	h := &harness{t: t, now: time.Now().Truncate(time.Second), keys: map[string]*ecdsa.PrivateKey{}, logs: &bytes.Buffer{}}
+	h := &harness{t: t, now: time.Now().Truncate(time.Second), clientKeys: map[string]*ecdsa.PrivateKey{}, logs: &bytes.Buffer{}}
 	h.http = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.Handler().ServeHTTP(w, r)
 	}))
@@ -62,7 +62,7 @@ func newHarness(t *testing.T) *harness {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h.keys[id] = k
+		h.clientKeys[id] = k
 		return Client{ID: id, Name: name, RedirectURIs: []string{redirectURI}, Allowed: allowed,
 			Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &k.PublicKey, KeyID: id, Algorithm: "ES256", Use: "sig"}}}}
 	}
@@ -71,7 +71,7 @@ func newHarness(t *testing.T) *harness {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h.keys[id] = k
+		h.clientKeys[id] = k
 		return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &k.PublicKey, KeyID: id, Algorithm: "ES256", Use: "sig"}}}
 	}
 	cfg := &Config{

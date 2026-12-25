@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/b2pacific/revokebound/token"
@@ -47,7 +46,7 @@ func (s *Server) introspect(w http.ResponseWriter, r *http.Request) {
 // tokenState never says why a token is inactive, and treats a token for another
 // resource as inactive, so callers cannot learn about tokens that are not theirs.
 func (s *Server) tokenState(ctx context.Context, res *Resource, raw string) (introspection, error) {
-	c, err := token.Verify(ctx, raw, s.signer.key, token.Expected{Issuer: s.cfg.Issuer, Audience: res.ID, Now: s.now()})
+	c, err := token.Verify(ctx, raw, s.keys.verificationKey, token.Expected{Issuer: s.cfg.Issuer, Audience: res.ID, Now: s.now()})
 	if errors.Is(err, token.ErrInvalid) {
 		return introspection{}, nil
 	}
@@ -70,13 +69,6 @@ func (s *Server) tokenState(ctx context.Context, res *Resource, raw string) (int
 		out.TokenType = "DPoP"
 	}
 	return out, nil
-}
-
-func (s *signer) key(_ context.Context, kid string) (*jose.JSONWebKey, error) {
-	if keys := s.public.Key(kid); len(keys) == 1 {
-		return &keys[0], nil
-	}
-	return nil, token.ErrUnknownKey
 }
 
 func (s *Server) recordToken(ctx context.Context, tx pgx.Tx, jti, grantID string, expires time.Time) error {

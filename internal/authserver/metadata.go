@@ -45,5 +45,5 @@ func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) jwks(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.signer.public)
+	writeJSON(w, http.StatusOK, s.keys.public())
 }

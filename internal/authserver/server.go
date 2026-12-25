@@ -35,7 +35,7 @@ const (
 type Server struct {
 	cfg    *Config
 	pool   *pgxpool.Pool
-	signer *signer
+	keys   *keyring
 	proofs *dpop.Verifier
 	log    *slog.Logger
 	now    func() time.Time
@@ -64,7 +64,7 @@ func New(ctx context.Context, opts Options) (*Server, error) {
 	}
 	s := &Server{cfg: opts.Config, pool: pool, log: opts.Log, now: opts.Now,
 		proofs: &dpop.Verifier{Replay: replay.Store{Pool: pool}, Now: opts.Now}}
-	if s.signer, err = loadSigner(ctx, pool, opts.KeyEncryptionKey, s.now()); err == nil {
+	if s.keys, err = newKeyring(ctx, pool, opts.KeyEncryptionKey, s.now); err == nil {
 		err = s.seedUsers(ctx)
 	}
 	if err != nil {
@@ -72,6 +72,19 @@ func New(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// MaintainKeys rotates signing keys and picks up changes by other instances.
+// Run it every few seconds.
+func (s *Server) MaintainKeys(ctx context.Context) error { return s.keys.maintain(ctx) }
+
+// ReplaceKeys discards all signing keys at once, because one may have leaked.
+// Every token issued so far stops working.
+func (s *Server) ReplaceKeys(ctx context.Context) error {
+	if err := s.keys.replace(ctx); err != nil {
+		return err
+	}
+	return s.audit(ctx, s.pool, auditEvent{event: "keys.replaced"})
 }
 
 // Close releases the database connections.

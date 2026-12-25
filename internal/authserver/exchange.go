@@ -45,7 +45,7 @@ func (s *Server) exchange(ctx context.Context, client *Client, form url.Values, 
 	case form.Has("audience") || s.cfg.resource(form.Get("resource")) == nil:
 		return nil, badRequest("invalid_target", "name one known resource, and no audience")
 	}
-	subject, err := token.Verify(ctx, form.Get("subject_token"), s.signer.key,
+	subject, err := token.Verify(ctx, form.Get("subject_token"), s.keys.verificationKey,
 		token.Expected{Issuer: s.cfg.Issuer, Audience: form.Get("resource"), Now: s.now()})
 	if errors.Is(err, token.ErrInvalid) {
 		return nil, badRequest("invalid_request", "subject_token: "+err.Error())

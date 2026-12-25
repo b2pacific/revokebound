@@ -20,7 +20,7 @@ import (
 
 func (h *harness) assertion(signWith, typ string, claims map[string]any) string {
 	h.t.Helper()
-	s, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: h.keys[signWith]},
+	s, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: h.clientKeys[signWith]},
 		(&jose.SignerOptions{}).WithType(jose.ContentType(typ)))
 	if err != nil {
 		h.t.Fatal(err)

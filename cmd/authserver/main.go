@@ -1,4 +1,7 @@
 // Command authserver runs the revokebound authorization server.
+//
+//	authserver               serve
+//	authserver replace-keys  discard all signing keys, because one may have leaked
 package main
 
 import (
@@ -50,7 +53,22 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer s.Close()
+	if len(os.Args) > 1 {
+		return command(ctx, s, os.Args[1:])
+	}
 	go service.Every(ctx, log, time.Minute, "purge", s.Purge)
+	go service.Every(ctx, log, 10*time.Second, "maintain keys", s.MaintainKeys)
 	go service.Every(ctx, log, 500*time.Millisecond, "deliver revocations", s.Deliver)
 	return service.Serve(ctx, log, addr, s.Handler())
+}
+
+// command runs an operator's task with the server's configuration. Running
+// servers notice changes within seconds.
+func command(ctx context.Context, s *authserver.Server, args []string) error {
+	switch args[0] {
+	case "replace-keys":
+		return s.ReplaceKeys(ctx)
+	default:
+		return fmt.Errorf("unknown command %q", args[0])
+	}
 }

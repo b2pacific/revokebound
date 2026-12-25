@@ -28,7 +28,7 @@ func (h *harness) newEventSink() *eventSink {
 	s.status.Store(http.StatusAccepted)
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		e, err := revocation.Verify(r.Context(), string(body), h.signer.key, h.cfg.Issuer, notes)
+		e, err := revocation.Verify(r.Context(), string(body), h.keys.verificationKey, h.cfg.Issuer, notes)
 		if err != nil {
 			h.t.Errorf("bad event: %v", err)
 		}

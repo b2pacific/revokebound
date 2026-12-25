@@ -217,7 +217,7 @@ func (s *Server) mint(ctx context.Context, tx pgx.Tx, g *grant, jkt, delegate st
 	if jkt != "" {
 		tokenType, claims.Confirmation = "DPoP", &token.Confirmation{JKT: jkt}
 	}
-	raw, err := s.signer.sign(claims)
+	raw, err := s.keys.sign(claims)
 	if err != nil {
 		return nil, err
 	}

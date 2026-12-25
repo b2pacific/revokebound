@@ -90,7 +90,11 @@ func (s *Server) send(ctx context.Context, res *Resource, e revocation.Event) er
 	if res == nil || res.EventsURL == "" {
 		return errors.New("the resource has no events URL")
 	}
-	raw, err := revocation.Sign(s.signer.private, s.cfg.Issuer, res.ID, e, s.now())
+	key, err := s.keys.current()
+	if err != nil {
+		return err
+	}
+	raw, err := revocation.Sign(key, s.cfg.Issuer, res.ID, e, s.now())
 	if err != nil {
 		return err
 	}
@@ -151,7 +155,7 @@ func (s *Server) revokeToken(ctx context.Context, client *Client, form url.Value
 	}
 	jti := "" // set if this is an access token
 	for resource := range client.Allowed {
-		c, err := token.Verify(ctx, raw, s.signer.key, token.Expected{Issuer: s.cfg.Issuer, Audience: resource, Now: s.now()})
+		c, err := token.Verify(ctx, raw, s.keys.verificationKey, token.Expected{Issuer: s.cfg.Issuer, Audience: resource, Now: s.now()})
 		if err == nil {
 			jti = c.ID
 		} else if !errors.Is(err, token.ErrInvalid) {
