@@ -52,6 +52,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := r.PostForm.Get("username")
+	allowed, err := s.countLoginAttempt(r.Context(), username)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if !allowed {
+		s.errorPage(w, r, http.StatusTooManyRequests, "Too many attempts for this username. Try again in 15 minutes.")
+		return
+	}
 	userID, err := s.checkPassword(r.Context(), username, r.PostForm.Get("password"))
 	if err != nil {
 		s.serverError(w, r, err)
@@ -66,11 +75,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusUnauthorized, "login", loginView{Next: next, Failed: true})
 		return
 	}
+	if _, err := s.pool.Exec(r.Context(), "DELETE FROM login_attempts WHERE username_hash = $1", hashSecret(username)); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	if err := s.startSession(w, r, userID); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // safeNext allows /authorize only
+}
+
+// countLoginAttempt reports whether a username may be tried again. It counts
+// before the password is checked, so parallel guesses cannot slip past.
+//
+// The price is that a stranger can lock a user out for a while. Limiting by
+// address instead would need to trust proxy headers and is easy to spread out.
+func (s *Server) countLoginAttempt(ctx context.Context, username string) (bool, error) {
+	var attempts int
+	err := s.pool.QueryRow(ctx, `INSERT INTO login_attempts AS a (username_hash, attempts, window_ends) VALUES ($1, 1, $3)
+		ON CONFLICT (username_hash) DO UPDATE SET
+			attempts = CASE WHEN a.window_ends <= $2 THEN 1 ELSE a.attempts + 1 END,
+			window_ends = CASE WHEN a.window_ends <= $2 THEN $3 ELSE a.window_ends END
+		RETURNING attempts`, hashSecret(username), s.now(), s.now().Add(loginWindow)).Scan(&attempts)
+	return attempts <= maxLoginAttempts, err
 }
 
 // safeNext allows a return to the authorization endpoint only, so that login

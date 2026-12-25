@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -56,5 +57,36 @@ func TestSessionExpires(t *testing.T) {
 	h.now = h.now.Add(sessionTTL + time.Second)
 	if ses, err := h.currentSession(req); err != nil || ses != nil {
 		t.Errorf("expired session = %+v, err = %v", ses, err)
+	}
+}
+
+func TestPasswordGuessingIsLimited(t *testing.T) {
+	h := newHarness(t)
+	try := func(user, password string) int {
+		resp, _ := h.browser().post("/login", url.Values{"username": {user}, "password": {password}, "next": {"/authorize?a=b"}})
+		return resp.StatusCode
+	}
+	for _, user := range []string{"alice", "nobody"} { // the limit must not reveal who exists
+		statuses := make([]int, maxLoginAttempts)
+		var wg sync.WaitGroup
+		for i := range statuses {
+			wg.Go(func() { statuses[i] = try(user, "guess") })
+		}
+		wg.Wait()
+		for _, s := range statuses {
+			if s != http.StatusUnauthorized {
+				t.Errorf("%s: status %d within the limit", user, s)
+			}
+		}
+		if s := try(user, testPassword); s != http.StatusTooManyRequests {
+			t.Errorf("%s: status %d over the limit, even with the right password", user, s)
+		}
+	}
+	if s := try("bob", testPassword); s != http.StatusSeeOther {
+		t.Errorf("bob was affected: status %d", s)
+	}
+	h.now = h.now.Add(loginWindow)
+	if s := try("alice", testPassword); s != http.StatusSeeOther {
+		t.Errorf("status %d after the window", s)
 	}
 }
