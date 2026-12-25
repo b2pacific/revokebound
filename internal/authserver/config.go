@@ -28,6 +28,9 @@ type Resource struct {
 	ID     string  `json:"id"` // resource identifier (RFC 8707); becomes "aud"
 	Name   string  `json:"name"`
 	Scopes []Scope `json:"scopes"`
+	// Keys are the public keys the server authenticates with when it asks about
+	// tokens.
+	Keys jose.JSONWebKeySet `json:"jwks"`
 	// AllowBearer lets agents without DPoP use this resource. Their tokens work
 	// for anyone who steals them, so it is off unless a client needs it.
 	AllowBearer bool `json:"allow_bearer,omitempty"`
@@ -80,6 +83,9 @@ func (c *Config) validate() error {
 		if err := checkURL(r.ID); err != nil {
 			errs = append(errs, fmt.Errorf("resource %q: %w", r.ID, err))
 		}
+		if !publicKeys(r.Keys) {
+			errs = append(errs, fmt.Errorf("resource %q: jwks must hold valid public keys only", r.ID))
+		}
 		for _, s := range r.Scopes {
 			if s.Name == "" || strings.ContainsAny(s.Name, " \"\\") || s.Description == "" {
 				errs = append(errs, fmt.Errorf("resource %q: scope %q needs a valid name and a description", r.ID, s.Name))
@@ -87,13 +93,14 @@ func (c *Config) validate() error {
 		}
 	}
 	for _, cl := range c.Clients {
+		if c.resource(cl.ID) != nil {
+			errs = append(errs, fmt.Errorf("client %q has the ID of a resource", cl.ID))
+		}
 		if cl.ID == "" || cl.Name == "" || len(cl.Keys.Keys) == 0 {
 			errs = append(errs, fmt.Errorf("client %q needs an ID, a name and a key", cl.ID))
 		}
-		for _, k := range cl.Keys.Keys {
-			if !k.Valid() || !k.IsPublic() {
-				errs = append(errs, fmt.Errorf("client %q: jwks must hold valid public keys only", cl.ID))
-			}
+		if !publicKeys(cl.Keys) {
+			errs = append(errs, fmt.Errorf("client %q: jwks must hold valid public keys only", cl.ID))
 		}
 		for _, uri := range cl.RedirectURIs {
 			if err := checkURL(uri); err != nil {
@@ -114,6 +121,10 @@ func (c *Config) validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func publicKeys(set jose.JSONWebKeySet) bool {
+	return !slices.ContainsFunc(set.Keys, func(k jose.JSONWebKey) bool { return !k.Valid() || !k.IsPublic() })
 }
 
 // checkURL accepts HTTPS anywhere, and plain HTTP on loopback only.

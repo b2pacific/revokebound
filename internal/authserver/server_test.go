@@ -66,14 +66,22 @@ func newHarness(t *testing.T) *harness {
 		return Client{ID: id, Name: name, RedirectURIs: []string{redirectURI}, Allowed: allowed,
 			Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &k.PublicKey, KeyID: id, Algorithm: "ES256", Use: "sig"}}}}
 	}
+	resourceKeys := func(id string) jose.JSONWebKeySet {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.keys[id] = k
+		return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &k.PublicKey, KeyID: id, Algorithm: "ES256", Use: "sig"}}}
+	}
 	cfg := &Config{
 		Issuer: "http://" + h.http.Listener.Addr().String(),
 		Resources: []Resource{
-			{ID: notes, Name: "Notes", Scopes: []Scope{
+			{ID: notes, Name: "Notes", Keys: resourceKeys(notes), Scopes: []Scope{
 				{Name: "notes:read", Description: "Read your notes"},
 				{Name: "notes:write", Description: "Create notes", Writes: true},
 				{Name: "notes:delete", Description: "Delete notes", Writes: true}}},
-			{ID: calendar, Name: "Calendar", AllowBearer: true, Scopes: []Scope{{Name: "calendar:read", Description: "Read your calendar"}}},
+			{ID: calendar, Name: "Calendar", Keys: resourceKeys(calendar), AllowBearer: true, Scopes: []Scope{{Name: "calendar:read", Description: "Read your calendar"}}},
 		},
 		Clients: []Client{
 			client("assistant", "Assistant", map[string][]string{notes: {"notes:read", "notes:write"}}),

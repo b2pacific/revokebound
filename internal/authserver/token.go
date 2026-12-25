@@ -202,6 +202,9 @@ func (s *Server) mint(ctx context.Context, tx pgx.Tx, g *grant, jkt string) (*to
 	if err != nil {
 		return nil, err
 	}
+	if err := s.recordToken(ctx, tx, jti, g.id, expires); err != nil {
+		return nil, err
+	}
 	if err := s.audit(ctx, tx, auditEvent{event: "token.issued", userID: g.userID, clientID: g.clientID, grantID: g.id,
 		detail: map[string]any{"jti": jti, "resource": g.resource, "scope": claims.Scope, "actor": claims.Actor.String(), "type": tokenType}}); err != nil {
 		return nil, err

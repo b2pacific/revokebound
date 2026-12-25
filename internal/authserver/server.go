@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /authorize", s.authorize)
 	mux.HandleFunc("POST /consent", s.form(s.consent))
 	mux.HandleFunc("POST /token", s.form(s.tokenEndpoint))
+	mux.HandleFunc("POST /introspect", s.form(s.introspect))
 	mux.HandleFunc("GET /jwks.json", s.jwks)
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.metadata)
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -127,6 +128,7 @@ func (s *Server) Purge(ctx context.Context) error {
 	for _, sql := range []string{
 		"DELETE FROM client_assertions WHERE expires_at < $1",
 		"DELETE FROM authorization_requests WHERE expires_at < $1",
+		"DELETE FROM access_tokens WHERE expires_at < $1",
 		"DELETE FROM dpop_proofs WHERE expires_at < $1",
 		"DELETE FROM sessions WHERE expires_at < $1",
 		// Used codes are kept while their grant lives, so that reuse is detected.
