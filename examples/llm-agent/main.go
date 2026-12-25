@@ -1,9 +1,10 @@
 // Command llm-agent lets Claude work with alice's notes in the running demo. One
 // of them tries to take it over. This is optional, sends the demo's fake notes
-// to the Claude API, and costs a little money.
+// to Anthropic, and costs a little money or part of a plan's usage.
 //
-//	llm-agent         alice allows reading only
-//	llm-agent -write  alice also allows creating notes
+//	llm-agent         call the Claude API; alice allows reading only
+//	llm-agent -stdio  offer the tools to Claude Code instead, as an MCP server
+//	-write            with either: alice also allows creating notes
 package main
 
 import (
@@ -32,22 +33,26 @@ const (
 
 func main() {
 	write := flag.Bool("write", false, "let the agent create notes too")
+	stdio := flag.Bool("stdio", false, "be an MCP server on stdin and stdout")
 	flag.Parse()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	err := run(ctx, *write)
-	cancel()
+	err := run(context.Background(), *write, *stdio)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "llm-agent:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, write bool) error {
+func run(ctx context.Context, write, stdio bool) error {
 	session, err := connect(ctx, write)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = session.Close() }()
+	if stdio {
+		return bridge(ctx, session, &mcp.StdioTransport{}) // until the client leaves
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
 	return converse(ctx, anthropic.NewClient(), session)
 }
 
@@ -92,7 +97,7 @@ func connect(ctx context.Context, write bool) (*mcp.ClientSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Println("alice allowed:", tok.Scope)
+	fmt.Fprintln(os.Stderr, "alice allowed:", tok.Scope) // stdout may carry MCP messages
 	return client.Connect(ctx, server, tok)
 }
 
