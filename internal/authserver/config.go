@@ -28,6 +28,9 @@ type Resource struct {
 	ID     string  `json:"id"` // resource identifier (RFC 8707); becomes "aud"
 	Name   string  `json:"name"`
 	Scopes []Scope `json:"scopes"`
+	// AllowBearer lets agents without DPoP use this resource. Their tokens work
+	// for anyone who steals them, so it is off unless a client needs it.
+	AllowBearer bool `json:"allow_bearer,omitempty"`
 }
 
 // Scope describes a permission. The wording on the consent page comes from

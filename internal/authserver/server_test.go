@@ -35,6 +35,7 @@ type harness struct {
 	http *httptest.Server
 	now  time.Time
 	keys map[string]*ecdsa.PrivateKey
+	dpop jose.JSONWebKey // the agent's proof key
 	logs *bytes.Buffer
 }
 
@@ -51,6 +52,11 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	proofKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.dpop = jose.JSONWebKey{Key: proofKey}
 	client := func(id, name string, allowed map[string][]string) Client {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
@@ -67,11 +73,11 @@ func newHarness(t *testing.T) *harness {
 				{Name: "notes:read", Description: "Read your notes"},
 				{Name: "notes:write", Description: "Create notes", Writes: true},
 				{Name: "notes:delete", Description: "Delete notes", Writes: true}}},
-			{ID: calendar, Name: "Calendar", Scopes: []Scope{{Name: "calendar:read", Description: "Read your calendar"}}},
+			{ID: calendar, Name: "Calendar", AllowBearer: true, Scopes: []Scope{{Name: "calendar:read", Description: "Read your calendar"}}},
 		},
 		Clients: []Client{
 			client("assistant", "Assistant", map[string][]string{notes: {"notes:read", "notes:write"}}),
-			client("other", "Other", map[string][]string{notes: {"notes:read"}}),
+			client("other", "Other", map[string][]string{notes: {"notes:read"}, calendar: {"calendar:read"}}),
 		},
 		Users: []User{{ID: "user-alice", Username: "alice", PasswordHash: string(hash)},
 			{ID: "user-bob", Username: "bob", PasswordHash: string(hash)}},

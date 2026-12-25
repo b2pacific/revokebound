@@ -69,7 +69,7 @@ func run(root string) error {
 	}
 	config, err := json.MarshalIndent(authserver.Config{
 		Issuer: "http://localhost:9400",
-		Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Scopes: []authserver.Scope{
+		Resources: []authserver.Resource{{ID: notesID, Name: "Notes", AllowBearer: true, Scopes: []authserver.Scope{
 			{Name: notes.ScopeRead, Description: "Read all your notes"},
 			{Name: notes.ScopeWrite, Description: "Create new notes", Writes: true}}}},
 		Clients: []authserver.Client{{ID: "assistant", Name: "Demo Assistant",

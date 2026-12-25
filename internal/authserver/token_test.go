@@ -2,6 +2,9 @@ package authserver
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -14,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/resource"
 	"github.com/b2pacific/revokebound/token"
 )
@@ -38,9 +44,24 @@ type tokenResult struct {
 	status int
 }
 
+func (h *harness) proof(key jose.JSONWebKey) string {
+	h.t.Helper()
+	p, err := dpop.NewProof(key, http.MethodPost, h.cfg.Issuer+"/token", "", h.now)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return p
+}
+
+// requestToken sends a token request with a fresh DPoP proof.
 func (h *harness) requestToken(form url.Values) tokenResult {
 	h.t.Helper()
-	resp, body := h.browser().post("/token", form)
+	return h.requestTokenWith(form, dpop.Header, h.proof(h.dpop))
+}
+
+func (h *harness) requestTokenWith(form url.Values, headers ...string) tokenResult {
+	h.t.Helper()
+	resp, body := h.browser().post("/token", form, headers...)
 	var out tokenResult
 	if err := json.Unmarshal([]byte(body), &out); err != nil {
 		h.t.Fatalf("status %d, body %q: %v", resp.StatusCode, body, err)
@@ -62,7 +83,7 @@ func (h *harness) verify(raw, audience string) (*token.Claims, error) {
 func TestTokenIsBoundToUserAgentAudienceAndScope(t *testing.T) {
 	h := newHarness(t)
 	got := h.requestToken(h.codeForm("assistant", h.approve("notes:read")))
-	if got.status != http.StatusOK || got.TokenType != "Bearer" || got.Scope != "notes:read" || got.ExpiresIn != 300 {
+	if got.status != http.StatusOK || got.TokenType != "DPoP" || got.Scope != "notes:read" || got.ExpiresIn != 300 {
 		t.Fatalf("response = %+v", got)
 	}
 	c, err := h.verify(got.AccessToken, notes)
@@ -71,6 +92,9 @@ func TestTokenIsBoundToUserAgentAudienceAndScope(t *testing.T) {
 	}
 	if c.Subject != "user-alice" || c.ClientID != "assistant" || c.Actor.Subject != "assistant" || c.Scope != "notes:read" {
 		t.Errorf("claims = %+v", c)
+	}
+	if jkt, err := dpop.Thumbprint(h.dpop); err != nil || c.Confirmation == nil || c.Confirmation.JKT != jkt {
+		t.Errorf("confirmation = %+v, want key %s", c.Confirmation, jkt)
 	}
 	if _, err := h.verify(got.AccessToken, calendar); !errors.Is(err, token.ErrInvalid) {
 		t.Errorf("another resource accepted the token: %v", err)
@@ -219,5 +243,65 @@ func TestPurgeKeepsWhatDecisionsNeed(t *testing.T) {
 	}
 	if !revoked {
 		t.Error("purging removed the record needed to detect reuse")
+	}
+}
+
+func TestTokenRequestNeedsAFreshProof(t *testing.T) {
+	h := newHarness(t)
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := h.proof(h.dpop)
+	h.requestTokenWith(h.clientForm("assistant"), dpop.Header, used)
+	forToken, err := dpop.NewProof(h.dpop, http.MethodPost, notes, "", h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind := authParams()
+	jkt, err := dpop.Thumbprint(h.dpop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind.Set("dpop_jkt", jkt)
+	tests := map[string]struct {
+		params  url.Values
+		headers []string
+		code    string
+	}{
+		"no proof":                       {authParams(), nil, "invalid_dpop_proof"},
+		"replayed proof":                 {authParams(), []string{dpop.Header, used}, "invalid_dpop_proof"},
+		"proof for the MCP server":       {authParams(), []string{dpop.Header, forToken}, "invalid_dpop_proof"},
+		"code bound to another key":      {bind, []string{dpop.Header, h.proof(jose.JSONWebKey{Key: k})}, "invalid_grant"},
+		"code bound to key, right proof": {bind, []string{dpop.Header, h.proof(h.dpop)}, ""},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			b := h.browser()
+			b.login("alice")
+			code := b.answer(b.openConsent(tt.params), "approve", "notes:read").Get("code")
+			if got := h.requestTokenWith(h.codeForm("assistant", code), tt.headers...); got.Code != tt.code {
+				t.Errorf("response = %+v, want %q", got, tt.code)
+			}
+		})
+	}
+}
+
+func TestBearerTokensOnlyWhereAllowed(t *testing.T) {
+	h := newHarness(t)
+	params := authParams()
+	params.Set("client_id", "other")
+	params.Set("resource", calendar)
+	params.Set("scope", "calendar:read")
+	b := h.browser()
+	b.login("alice")
+	form := h.codeForm("other", b.answer(b.openConsent(params), "approve", "calendar:read").Get("code"))
+	form.Set("resource", calendar)
+	got := h.requestTokenWith(form)
+	if got.status != http.StatusOK || got.TokenType != "Bearer" {
+		t.Fatalf("response = %+v", got)
+	}
+	if c, err := h.verify(got.AccessToken, calendar); err != nil || c.Confirmation != nil {
+		t.Errorf("claims = %+v, err = %v", c, err)
 	}
 }

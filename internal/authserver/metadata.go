@@ -4,13 +4,21 @@ import (
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
+	"github.com/b2pacific/revokebound/dpop"
 )
+
+// serverMetadata adds the DPoP field that the SDK's type lacks.
+type serverMetadata struct {
+	oauthex.AuthServerMeta
+	DPoPAlgorithms []string `json:"dpop_signing_alg_values_supported"`
+}
 
 // metadata serves the authorization server metadata (RFC 8414). It lists only
 // what is implemented.
 func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*") // public information
-	writeJSON(w, http.StatusOK, oauthex.AuthServerMeta{
+	meta := serverMetadata{DPoPAlgorithms: []string{dpop.Algorithm}, AuthServerMeta: oauthex.AuthServerMeta{
 		Issuer:                            s.cfg.Issuer,
 		AuthorizationEndpoint:             s.cfg.Issuer + "/authorize",
 		TokenEndpoint:                     s.cfg.Issuer + "/token",
@@ -21,7 +29,8 @@ func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 		TokenEndpointAuthMethodsSupported: []string{"private_key_jwt"},
 		TokenEndpointAuthSigningAlgValuesSupported: []string{"ES256"},
 		AuthorizationResponseIssParameterSupported: true,
-	})
+	}}
+	writeJSON(w, http.StatusOK, meta)
 }
 
 func (s *Server) jwks(w http.ResponseWriter, _ *http.Request) {

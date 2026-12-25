@@ -21,6 +21,7 @@ type authRequest struct {
 	scopes        []string
 	state         string
 	codeChallenge string
+	dpopJKT       string // the key the agent will use, if it said so
 }
 
 // authorize validates an authorization request, makes sure the user is logged
@@ -61,9 +62,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	id, hash := newSecret()
 	if _, err := s.pool.Exec(r.Context(), `INSERT INTO authorization_requests
-		(id_hash, session_hash, client_id, redirect_uri, resource, scopes, state, code_challenge, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		hash, ses.hash, client.ID, req.redirectURI, req.resource.ID, req.scopes, req.state, req.codeChallenge,
+		(id_hash, session_hash, client_id, redirect_uri, resource, scopes, state, code_challenge, dpop_jkt, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		hash, ses.hash, client.ID, req.redirectURI, req.resource.ID, req.scopes, req.state, req.codeChallenge, req.dpopJKT,
 		s.now().Add(requestTTL)); err != nil {
 		s.serverError(w, r, err)
 		return
@@ -100,6 +101,10 @@ func (s *Server) parseAuthRequest(q url.Values, client *Client) (*authRequest, *
 	if raw, err := base64.RawURLEncoding.DecodeString(challenge); err != nil || len(raw) != 32 || q.Get("code_challenge_method") != "S256" {
 		return nil, badRequest("invalid_request", "PKCE with S256 is required")
 	}
+	jkt := q.Get("dpop_jkt")
+	if raw, err := base64.RawURLEncoding.DecodeString(jkt); jkt != "" && (err != nil || len(raw) != 32) {
+		return nil, badRequest("invalid_request", "dpop_jkt is malformed")
+	}
 	resource := s.cfg.resource(q.Get("resource"))
 	if resource == nil || client.Allowed[resource.ID] == nil {
 		return nil, badRequest("invalid_target", "unknown resource, or not available to this client")
@@ -116,7 +121,7 @@ func (s *Server) parseAuthRequest(q url.Values, client *Client) (*authRequest, *
 		}
 	}
 	return &authRequest{client: client, resource: resource, redirectURI: q.Get("redirect_uri"), scopes: scopes,
-		state: q.Get("state"), codeChallenge: challenge}, nil
+		state: q.Get("state"), codeChallenge: challenge, dpopJKT: jkt}, nil
 }
 
 // consent records the user's decision and returns them to the agent.
@@ -157,15 +162,15 @@ var errBadDecision = errors.New("no such pending request, or a permission that w
 // grant and an authorization code.
 func (s *Server) decide(ctx context.Context, d decision) (redirectURI string, params url.Values, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var clientID, resource, state, challenge string
+		var clientID, resource, state, challenge, jkt string
 		var requested []string
 		// Matching the session stops one user from approving another's request.
 		// Deleting the row is what makes the decision final.
 		err := tx.QueryRow(ctx, `DELETE FROM authorization_requests
 			WHERE id_hash = $1 AND session_hash = $2 AND expires_at > $3
-			RETURNING client_id, redirect_uri, resource, scopes, state, code_challenge`,
+			RETURNING client_id, redirect_uri, resource, scopes, state, code_challenge, dpop_jkt`,
 			hashSecret(d.requestID), d.session.hash, s.now()).
-			Scan(&clientID, &redirectURI, &resource, &requested, &state, &challenge)
+			Scan(&clientID, &redirectURI, &resource, &requested, &state, &challenge, &jkt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errBadDecision
 		}
@@ -189,8 +194,9 @@ func (s *Server) decide(ctx context.Context, d decision) (redirectURI string, pa
 		}
 		code, hash := newSecret()
 		if _, err := tx.Exec(ctx, `INSERT INTO authorization_codes
-			(code_hash, grant_id, client_id, redirect_uri, code_challenge, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-			hash, grantID, clientID, redirectURI, challenge, s.now().Add(codeTTL)); err != nil {
+			(code_hash, grant_id, client_id, redirect_uri, code_challenge, dpop_jkt, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			hash, grantID, clientID, redirectURI, challenge, jkt, s.now().Add(codeTTL)); err != nil {
 			return err
 		}
 		params = url.Values{"code": {code}, "state": {state}}

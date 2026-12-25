@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/internal/db"
+	"github.com/b2pacific/revokebound/internal/replay"
 )
 
 const (
@@ -30,6 +32,7 @@ type Server struct {
 	cfg    *Config
 	pool   *pgxpool.Pool
 	signer *signer
+	proofs *dpop.Verifier
 	log    *slog.Logger
 	now    func() time.Time
 }
@@ -55,7 +58,8 @@ func New(ctx context.Context, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: opts.Config, pool: pool, log: opts.Log, now: opts.Now}
+	s := &Server{cfg: opts.Config, pool: pool, log: opts.Log, now: opts.Now,
+		proofs: &dpop.Verifier{Replay: replay.Store{Pool: pool}, Now: opts.Now}}
 	if s.signer, err = loadSigner(ctx, pool, opts.KeyEncryptionKey, s.now()); err == nil {
 		err = s.seedUsers(ctx)
 	}
@@ -123,6 +127,7 @@ func (s *Server) Purge(ctx context.Context) error {
 	for _, sql := range []string{
 		"DELETE FROM client_assertions WHERE expires_at < $1",
 		"DELETE FROM authorization_requests WHERE expires_at < $1",
+		"DELETE FROM dpop_proofs WHERE expires_at < $1",
 		"DELETE FROM sessions WHERE expires_at < $1",
 		// Used codes are kept while their grant lives, so that reuse is detected.
 		`DELETE FROM authorization_codes c USING grants g

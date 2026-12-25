@@ -63,7 +63,7 @@ func start(t *testing.T) *system {
 		DatabaseURL: pgtest.NewDatabase(t), KeyEncryptionKey: bytes.Repeat([]byte{1}, 32), Log: log,
 		Config: &authserver.Config{
 			Issuer: issuer,
-			Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Scopes: []authserver.Scope{
+			Resources: []authserver.Resource{{ID: notesID, Name: "Notes", AllowBearer: true, Scopes: []authserver.Scope{
 				{Name: notes.ScopeRead, Description: "Read your notes"},
 				{Name: notes.ScopeWrite, Description: "Create notes", Writes: true}}}},
 			Clients: []authserver.Client{{ID: "assistant", Name: "Assistant", RedirectURIs: []string{callback},
