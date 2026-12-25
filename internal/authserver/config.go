@@ -24,6 +24,17 @@ type Config struct {
 	// UnregisteredScopes is the most that agents without registration may get,
 	// by resource ID. Empty means that such agents are refused.
 	UnregisteredScopes map[string][]string `json:"unregistered_scopes,omitempty"`
+	// ExternalLogin adds login through an OpenID Connect provider.
+	ExternalLogin *ExternalLogin `json:"external_login,omitempty"`
+}
+
+// ExternalLogin describes this server's registration at an OpenID Connect
+// provider. The redirect URI to register there is Issuer + "/login/external/callback".
+type ExternalLogin struct {
+	Name         string `json:"name"` // shown on the login page
+	Issuer       string `json:"issuer"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"-"` // from a separate secret file, or empty
 }
 
 // Resource is an MCP server that accepts our tokens.
@@ -88,6 +99,9 @@ func (c *Config) validate() error {
 	}
 	if u, err := url.Parse(c.Issuer); err == nil && u.Path != "" {
 		errs = append(errs, errors.New("an issuer with a path is not supported"))
+	}
+	if e := c.ExternalLogin; e != nil && (e.Name == "" || e.ClientID == "" || checkURL(e.Issuer) != nil) {
+		errs = append(errs, errors.New("external login needs a name, a client ID and an HTTPS (or loopback) issuer"))
 	}
 	for _, r := range c.Resources {
 		if err := checkURL(r.ID); err != nil {

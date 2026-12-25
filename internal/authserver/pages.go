@@ -23,8 +23,10 @@ func pagesDir() fs.FS {
 }
 
 type loginView struct {
-	Next   string
-	Failed bool
+	Next     string
+	Failed   bool
+	Local    bool   // there are local accounts
+	External string // name of the external provider, if any
 }
 
 type consentView struct {

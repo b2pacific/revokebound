@@ -6,10 +6,11 @@
 <link rel="stylesheet" href="/style.css">
 <h1>Log in to review a request</h1>
 {{if .Failed}}<p class="error" role="alert">That username and password do not match.</p>{{end}}
-<form method="post" action="/login">
+{{if .External}}<p><a class="button" href="/login/external?next={{.Next}}">Continue with {{.External}}</a></p>{{end}}
+{{if .Local}}<form method="post" action="/login">
   <input type="hidden" name="next" value="{{.Next}}">
   <label>Username <input type="text" name="username" autocomplete="username" required autofocus></label>
   <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
   <button>Log in</button>
-</form>
+</form>{{end}}
 </html>

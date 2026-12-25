@@ -11,9 +11,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Login is deliberately simple: a username and password from the
-// configuration. Everything after it depends only on startSession, which is
-// where another login method, such as external OIDC, plugs in.
+// Local login is deliberately simple: a username and password from the
+// configuration, for demos. Every login method ends in startSession, and
+// nothing after it knows which one was used. See external_login.go for OIDC.
 
 // absentUserHash is compared against when the username is unknown, so that
 // response time does not reveal which usernames exist.
@@ -42,7 +42,15 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, http.StatusBadRequest, "Start from the agent that sent you here.")
 		return
 	}
-	s.render(w, r, http.StatusOK, "login", loginView{Next: next})
+	s.render(w, r, http.StatusOK, "login", s.loginView(next, false))
+}
+
+func (s *Server) loginView(next string, failed bool) loginView {
+	v := loginView{Next: next, Failed: failed, Local: len(s.cfg.Users) > 0}
+	if s.external != nil {
+		v.External = s.external.cfg.Name
+	}
+	return v
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +80,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			s.serverError(w, r, err)
 			return
 		}
-		s.render(w, r, http.StatusUnauthorized, "login", loginView{Next: next, Failed: true})
+		s.render(w, r, http.StatusUnauthorized, "login", s.loginView(next, true))
 		return
 	}
 	if _, err := s.pool.Exec(r.Context(), "DELETE FROM login_attempts WHERE username_hash = $1", hashSecret(username)); err != nil {
@@ -169,7 +177,7 @@ func (s *Server) currentSession(r *http.Request) (*session, error) {
 		return nil, nil // no cookie means no session
 	}
 	ses := &session{hash: hashSecret(cookie.Value)}
-	err = s.pool.QueryRow(r.Context(), `SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+	err = s.pool.QueryRow(r.Context(), `SELECT u.id, COALESCE(u.display_name, u.username) FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.expires_at > $2`, ses.hash, s.now()).Scan(&ses.userID, &ses.username)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil // an unknown or expired session is no session

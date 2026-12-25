@@ -39,6 +39,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if cfg.ExternalLogin != nil && os.Getenv("EXTERNAL_LOGIN_SECRET_FILE") != "" {
+		if cfg.ExternalLogin.ClientSecret, err = service.Secret("EXTERNAL_LOGIN_SECRET_FILE"); err != nil {
+			return err
+		}
+	}
 	dsn, err := service.Secret("DATABASE_URL_FILE")
 	if err != nil {
 		return err

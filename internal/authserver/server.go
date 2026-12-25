@@ -38,6 +38,7 @@ type Server struct {
 	keys      *keyring
 	proofs    *dpop.Verifier
 	documents *clientDocuments
+	external  *externalLogin // nil unless configured
 	log       *slog.Logger
 	now       func() time.Time
 }
@@ -65,6 +66,9 @@ func New(ctx context.Context, opts Options) (*Server, error) {
 	}
 	s := &Server{documents: newClientDocuments(opts.Now, publicAddr), cfg: opts.Config, pool: pool, log: opts.Log, now: opts.Now,
 		proofs: &dpop.Verifier{Replay: replay.Store{Pool: pool}, Now: opts.Now}}
+	if e := opts.Config.ExternalLogin; e != nil {
+		s.external = &externalLogin{cfg: *e, redirect: opts.Config.Issuer + externalCallbackPath, client: &http.Client{Timeout: externalTimeout}}
+	}
 	if s.keys, err = newKeyring(ctx, pool, opts.KeyEncryptionKey, s.now); err == nil {
 		err = s.seedUsers(ctx)
 	}
@@ -107,6 +111,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.metadata)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.form(s.login))
+	if s.external != nil {
+		mux.HandleFunc("GET "+externalLoginPath, s.externalStart)
+		mux.HandleFunc("GET "+externalCallbackPath, s.externalCallback)
+	}
 	mux.Handle("GET /style.css", http.FileServerFS(pagesDir()))
 	// Browsers may not post to these forms from another site.
 	return s.logRequests(securityHeaders(http.NewCrossOriginProtection().Handler(mux)))
@@ -153,6 +161,7 @@ func (s *Server) Purge(ctx context.Context) error {
 		"DELETE FROM authorization_requests WHERE expires_at < $1",
 		"DELETE FROM access_tokens WHERE expires_at < $1",
 		"DELETE FROM dpop_proofs WHERE expires_at < $1",
+		"DELETE FROM external_logins WHERE expires_at < $1",
 		"DELETE FROM login_attempts WHERE window_ends < $1",
 		"DELETE FROM sessions WHERE expires_at < $1",
 		"DELETE FROM refresh_tokens r USING grants g WHERE g.id = r.grant_id AND g.expires_at < $1",
