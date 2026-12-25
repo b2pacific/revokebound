@@ -18,5 +18,7 @@ linters:
     rules:
       - path: _test\.go
         linters: [bodyclose, gosec, noctx, rowserrcheck]
+      - path: cmd/demo-setup/ # writes where the operator tells it to
+        text: G703
 formatters:
   enable: [gofmt, goimports]
