@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -208,9 +207,11 @@ func TestAgentActsWithinItsGrant(t *testing.T) {
 func TestPermissionTheUserRemovedIsEnforced(t *testing.T) {
 	s := start(t)
 	session := s.connect("alice", []string{notes.ScopeRead}, notes.ScopeRead, notes.ScopeWrite)
-	if err := create(t, session, "Not allowed"); err == nil || !strings.Contains(err.Error(), "Forbidden") {
-		t.Errorf("err = %v, want a refusal", err)
+	var missing *agent.MissingScopeError
+	if err := create(t, session, "Not allowed"); !errors.As(err, &missing) || missing.Scope != notes.ScopeWrite {
+		t.Errorf("err = %v, want one that names the missing permission", err)
 	}
+	// The refusal must not break the session.
 	if n := len(s.list(session)); n != 2 {
 		t.Errorf("%d notes, want the 2 seeded ones", n)
 	}

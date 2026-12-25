@@ -284,5 +284,37 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "DPoP "+raw)
 	req.Header.Set(dpop.Header, proof)
-	return t.base.RoundTrip(req)
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if missing := missingScope(resp); missing != nil {
+		_ = resp.Body.Close()
+		return nil, missing
+	}
+	return resp, nil
+}
+
+// MissingScopeError means that the grant does not cover a tool call. Without
+// it, the MCP client would report no more than "Forbidden".
+type MissingScopeError struct{ Scope string }
+
+func (e *MissingScopeError) Error() string {
+	return fmt.Sprintf("the user has not granted the permission %q, which this tool needs", e.Scope)
+}
+
+func missingScope(resp *http.Response) error {
+	if resp.StatusCode != http.StatusForbidden {
+		return nil
+	}
+	challenges, err := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
+	if err != nil {
+		return nil // leave the 403 to the MCP client
+	}
+	for _, ch := range challenges {
+		if ch.Params["error"] == "insufficient_scope" && ch.Params["scope"] != "" {
+			return &MissingScopeError{Scope: ch.Params["scope"]}
+		}
+	}
+	return nil
 }
