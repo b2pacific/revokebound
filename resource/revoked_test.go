@@ -22,6 +22,10 @@ func TestRevocationEventsMustBeGenuine(t *testing.T) {
 		}
 		return raw
 	}
+	// Right in every way except the declared type.
+	untyped := sign(t, jose.ES256, g.is.key, "k1", "JWT", map[string]any{"iss": testIssuer, "aud": testResource,
+		"sub_id": map[string]string{"format": "delegation", "iss": testIssuer, "dlg_id": "g1"},
+		"events": map[string]any{"urn:ietf:params:oauth:event-type:delegation-revoked": map[string]any{"revoked_at": 1}}})
 	tests := []struct {
 		name, body, contentType string
 		status                  int
@@ -31,6 +35,7 @@ func TestRevocationEventsMustBeGenuine(t *testing.T) {
 		{"for another server", make(asKey, testIssuer, "https://other.example/mcp"), revocation.ContentType, http.StatusBadRequest},
 		{"from another issuer", make(asKey, "https://evil.example", testResource), revocation.ContentType, http.StatusBadRequest},
 		{"an access token", g.token(t, "notes:read"), revocation.ContentType, http.StatusBadRequest},
+		{"another JWT type", untyped, revocation.ContentType, http.StatusBadRequest},
 		{"wrong media type", make(asKey, testIssuer, testResource), "application/json", http.StatusUnsupportedMediaType},
 		{"too large", strings.Repeat("a", maxEvent+1), revocation.ContentType, http.StatusRequestEntityTooLarge},
 		{"genuine", make(asKey, testIssuer, testResource), revocation.ContentType, http.StatusAccepted},
