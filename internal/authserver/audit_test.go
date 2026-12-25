@@ -170,3 +170,31 @@ func TestActivityPageShowsOnlyTheUsersOwnEvents(t *testing.T) {
 		t.Errorf("bob's page = %s", page)
 	}
 }
+
+// Recomputing the hash of the changed event alone must not be enough.
+func TestAuditChainLinksEventsToEachOther(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.requestToken(h.codeForm("assistant", h.approve("notes:read")))
+	h.seal()
+	h.tamper("UPDATE audit_events SET user_id = 'user-bob' WHERE id = (SELECT event_id FROM audit_chain WHERE seq = 2)")
+	var previous []byte
+	e := chainedEvent{Seq: 2}
+	if err := h.pool.QueryRow(ctx, "SELECT hash FROM audit_chain WHERE seq = 1").Scan(&previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(ctx, "SELECT "+chainedColumns+" FROM audit_chain c JOIN audit_events e ON e.id = c.event_id WHERE c.seq = 2").
+		Scan(e.fields()...); err != nil {
+		t.Fatal(err)
+	}
+	forged, err := e.hash(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, "UPDATE audit_chain SET hash = $1 WHERE seq = 2", forged); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.VerifyAudit(ctx, nil); err == nil || !strings.Contains(err.Error(), "event 3") {
+		t.Errorf("err = %v, want event 3 to expose the change", err)
+	}
+}
