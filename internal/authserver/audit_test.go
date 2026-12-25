@@ -1,0 +1,172 @@
+package authserver
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/b2pacific/revokebound/audit"
+)
+
+func (h *harness) seal() {
+	h.t.Helper()
+	if err := h.SealAudit(context.Background()); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// tamper changes the audit tables as the owner of the database could.
+func (h *harness) tamper(sql string) {
+	h.t.Helper()
+	for _, q := range []string{"ALTER TABLE audit_events DISABLE TRIGGER ALL", "ALTER TABLE audit_chain DISABLE TRIGGER ALL", sql} {
+		if _, err := h.pool.Exec(context.Background(), q); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+func TestAuditChainDetectsTampering(t *testing.T) {
+	tests := map[string]struct {
+		sql             string
+		needsCheckpoint bool // only a checkpoint kept elsewhere shows it
+	}{
+		"changed event":       {"UPDATE audit_events SET detail = '{}' WHERE event = 'consent.approved'", false},
+		"changed time":        {"UPDATE audit_events SET at = at + interval '1 microsecond' WHERE event = 'login.succeeded'", false},
+		"changed user":        {"UPDATE audit_events SET user_id = 'user-bob' WHERE event = 'token.issued'", false},
+		"removed from middle": {"DELETE FROM audit_chain WHERE seq = 2", false},
+		"removed from end":    {"DELETE FROM audit_chain WHERE seq = (SELECT max(seq) FROM audit_chain)", true},
+		"everything resealed": {"DELETE FROM audit_chain; UPDATE audit_events SET user_id = 'user-bob' WHERE event = 'token.issued'", true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.requestToken(h.codeForm("assistant", h.approve("notes:read")))
+			h.seal()
+			ctx := context.Background()
+			known, err := h.VerifyAudit(ctx, nil)
+			if err != nil || known.Seq < 3 {
+				t.Fatalf("intact log: %+v, %v", known, err)
+			}
+			h.tamper(tt.sql)
+			if name == "everything resealed" {
+				h.seal()
+			}
+			if _, err := h.VerifyAudit(ctx, nil); (err == nil) != tt.needsCheckpoint {
+				t.Errorf("without a checkpoint: %v", err)
+			}
+			if _, err := h.VerifyAudit(ctx, &known); err == nil {
+				t.Error("the checkpoint did not reveal the change")
+			}
+		})
+	}
+}
+
+func TestAuditChainGrowsAndStaysValid(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.approve("notes:read")
+	h.seal()
+	early, err := h.VerifyAudit(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		h.approve("notes:read")
+	}
+	var wg sync.WaitGroup
+	for range 4 { // several instances may seal at once
+		wg.Go(func() {
+			if err := h.SealAudit(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	late, err := h.VerifyAudit(ctx, &early)
+	if err != nil || late.Seq <= early.Seq {
+		t.Errorf("late = %+v, err = %v", late, err)
+	}
+	for _, sql := range []string{"UPDATE audit_events SET event = 'x'", "DELETE FROM audit_chain", "TRUNCATE audit_events, audit_chain"} {
+		if _, err := h.pool.Exec(ctx, sql); err == nil {
+			t.Errorf("%q was allowed", sql)
+		}
+	}
+}
+
+func (h *harness) sendEvents(party string, events any) int {
+	h.t.Helper()
+	raw, err := json.Marshal(events)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	form := h.clientForm(party)
+	form.Set("events", string(raw))
+	resp, _ := h.browser().post("/audit", form)
+	return resp.StatusCode
+}
+
+func TestToolEventsAreTrustedOnlyAboutOwnTools(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.approve("notes:read")
+	var grantID string
+	if err := h.pool.QueryRow(ctx, "SELECT id FROM grants").Scan(&grantID); err != nil {
+		t.Fatal(err)
+	}
+	event := func(id, kind, grant string) audit.Event {
+		return audit.Event{ID: id, At: h.now, Kind: kind, Grant: grant, Tool: "list_notes", Token: "t"}
+	}
+	count := func() (n int) {
+		if err := h.pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE source <> 'authserver'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	good := []audit.Event{event("1", audit.Called, grantID)}
+	if s := h.sendEvents("assistant", good); s != http.StatusUnauthorized {
+		t.Errorf("an agent: status %d", s)
+	}
+	if h.sendEvents(calendar, good); count() != 0 {
+		t.Error("a server wrote about another server's grant")
+	}
+	long := event("4", audit.Called, grantID)
+	long.Tool = strings.Repeat("x", maxEventText+1)
+	zero := event("5", audit.Called, grantID)
+	zero.Reason = "a\x00b"
+	mixed := []audit.Event{event("2", "consent.approved", grantID), event("3", audit.Called, "nonsense"), long, zero, good[0]}
+	for range 2 { // the second delivery is a duplicate
+		if s := h.sendEvents(notes, mixed); s != http.StatusOK {
+			t.Errorf("status %d", s)
+		}
+	}
+	if n := count(); n != 1 {
+		t.Errorf("%d events stored, want 1", n)
+	}
+	var user, client string
+	if err := h.pool.QueryRow(ctx, "SELECT user_id, client_id FROM audit_events WHERE source = $1", notes).Scan(&user, &client); err != nil || user != "user-alice" || client != "assistant" {
+		t.Errorf("stored as %s, %s, err %v", user, client, err)
+	}
+	if s := h.sendEvents(notes, "nonsense"); s != http.StatusBadRequest {
+		t.Errorf("malformed: status %d", s)
+	}
+}
+
+func TestActivityPageShowsOnlyTheUsersOwnEvents(t *testing.T) {
+	h := newHarness(t)
+	h.approve("notes:read")
+	alice, bob := h.browser(), h.browser()
+	if resp, _ := h.browser().get("/activity"); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("without a session: status %d", resp.StatusCode)
+	}
+	alice.login("alice")
+	bob.login("bob")
+	if _, page := alice.get("/activity"); !strings.Contains(page, "You approved an agent") || !strings.Contains(page, "assistant") {
+		t.Errorf("page = %s", page)
+	}
+	if _, page := bob.get("/activity"); strings.Contains(page, "approved") || !strings.Contains(page, "You logged in") {
+		t.Errorf("bob's page = %s", page)
+	}
+}

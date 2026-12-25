@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/style.css">
 <h1>Agents acting for you</h1>
 <p>You are logged in as <strong>{{.Username}}</strong>. Revoking an agent also stops every agent it passed
-your permission on to.</p>
+your permission on to. <a href="/activity">See what they did</a></p>
 {{range .Grants}}
 <section class="grant depth-{{.Depth}}{{if not .Active}} ended{{end}}">
   <h2>{{.Agent}}</h2>

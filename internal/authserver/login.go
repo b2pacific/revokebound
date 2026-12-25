@@ -101,9 +101,11 @@ func (s *Server) countLoginAttempt(ctx context.Context, username string) (bool, 
 	return attempts <= maxLoginAttempts, err
 }
 
-// safeNext allows a return to two of our own pages only, so that login cannot
+// safeNext allows a return to our own pages only, so that login cannot
 // be used as an open redirect.
-func safeNext(next string) bool { return next == grantsPath || strings.HasPrefix(next, "/authorize?") }
+func safeNext(next string) bool {
+	return next == grantsPath || next == activityPath || strings.HasPrefix(next, "/authorize?")
+}
 
 // checkPassword returns the user's ID, or "" if the credentials are wrong.
 func (s *Server) checkPassword(ctx context.Context, username, password string) (string, error) {

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" class="wide">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity</title>
+<link rel="stylesheet" href="/style.css">
+<h1>What was done in your name</h1>
+<p><strong>{{.Username}}</strong>, these are your latest events, newest first.
+<a href="/grants">See or revoke agents</a></p>
+<table>
+<thead><tr><th>Time (UTC)</th><th>What happened</th><th>Agent</th><th>Tool</th><th>Detail</th></tr></thead>
+<tbody>
+{{range .Events}}<tr><td>{{.At.UTC.Format "2006-01-02 15:04:05"}}</td><td>{{.Text}}</td><td>{{.Agents}}</td><td>{{.Tool}}</td><td>{{.Problem}}</td></tr>
+{{else}}<tr><td colspan="5">Nothing yet.</td></tr>
+{{end}}</tbody>
+</table>
+<p class="note">"researcher &lt;- assistant" means that the researcher acted with permission it got from the assistant.</p>
+</html>

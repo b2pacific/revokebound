@@ -98,6 +98,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /token", s.form(s.tokenEndpoint))
 	mux.HandleFunc("POST /introspect", s.form(s.introspect))
 	mux.HandleFunc("POST /revoke", s.form(s.revokeEndpoint))
+	mux.HandleFunc("POST /audit", s.form(s.receiveEvents))
+	mux.HandleFunc("GET /activity", s.activityPage)
 	mux.HandleFunc("GET /grants", s.grantsPage)
 	mux.HandleFunc("POST /grants", s.form(s.revokeFromPage))
 	mux.HandleFunc("GET /jwks.json", s.jwks)

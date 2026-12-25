@@ -14,3 +14,6 @@ h2 { font-size: 1.1rem; margin: 0; }
 .depth-1 { margin-left: 1.5rem; }
 .depth-2 { margin-left: 3rem; }
 .depth-3 { margin-left: 4.5rem; }
+.wide body { max-width: 60rem; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; vertical-align: top; padding: .4rem .75rem .4rem 0; border-bottom: 1px solid #8884; }

@@ -2,11 +2,14 @@
 //
 //	authserver               serve
 //	authserver replace-keys  discard all signing keys, because one may have leaked
+//	authserver verify-audit  check the audit log and print its checkpoint;
+//	                         with a checkpoint as argument, check against it too
 package main
 
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -57,6 +60,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return command(ctx, s, os.Args[1:])
 	}
 	go service.Every(ctx, log, time.Minute, "purge", s.Purge)
+	go service.Every(ctx, log, time.Second, "seal audit log", s.SealAudit)
+	go service.Every(ctx, log, time.Minute, "log audit checkpoint", s.LogCheckpoint)
 	go service.Every(ctx, log, 10*time.Second, "maintain keys", s.MaintainKeys)
 	go service.Every(ctx, log, 500*time.Millisecond, "deliver revocations", s.Deliver)
 	return service.Serve(ctx, log, addr, s.Handler())
@@ -68,6 +73,18 @@ func command(ctx context.Context, s *authserver.Server, args []string) error {
 	switch args[0] {
 	case "replace-keys":
 		return s.ReplaceKeys(ctx)
+	case "verify-audit":
+		var known *authserver.Checkpoint
+		if len(args) > 1 {
+			if err := json.Unmarshal([]byte(args[1]), &known); err != nil {
+				return fmt.Errorf("checkpoint: %w", err)
+			}
+		}
+		c, err := s.VerifyAudit(ctx, known)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(c)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
