@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+
+	"github.com/b2pacific/revokebound/token"
 )
 
 const (
@@ -22,8 +24,6 @@ const (
 	keySetTimeout     = 5 * time.Second
 	keySetMaxBytes    = 64 << 10
 )
-
-var errUnknownKey = errors.New("unknown signing key")
 
 // keySet caches the issuer's public keys.
 type keySet struct {
@@ -50,7 +50,7 @@ func (s *keySet) key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 	}
 	if s.now().Sub(s.attempted) < keySetMinInterval {
 		if fresh {
-			return nil, errUnknownKey
+			return nil, token.ErrUnknownKey
 		}
 		return nil, errors.New("signing keys are unavailable")
 	}
@@ -62,7 +62,7 @@ func (s *keySet) key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 	if k := s.lookup(kid); k != nil {
 		return k, nil
 	}
-	return nil, errUnknownKey
+	return nil, token.ErrUnknownKey
 }
 
 func (s *keySet) lookup(kid string) *jose.JSONWebKey {

@@ -28,6 +28,14 @@ type Claims struct {
 	IssuedAt int64  `json:"iat"`
 	Expiry   int64  `json:"exp"`
 	Actor    *Actor `json:"act"`
+	// Confirmation names the key the presenter must prove it holds. A token
+	// without it is a bearer token.
+	Confirmation *Confirmation `json:"cnf,omitempty"`
+}
+
+// Confirmation binds a token to a DPoP key (RFC 9449, section 6.1).
+type Confirmation struct {
+	JKT string `json:"jkt"` // SHA-256 thumbprint of the public key
 }
 
 // Actor identifies a party acting for the subject. The outermost actor is the

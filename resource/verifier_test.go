@@ -112,13 +112,14 @@ func TestVerifyRejectsBadClaims(t *testing.T) {
 		"another resource's token": func(c *token.Claims) { c.Audience = "https://calendar.example/mcp" },
 		"audience prefix":          func(c *token.Claims) { c.Audience = "https://notes.example" },
 		"another issuer":           func(c *token.Claims) { c.Issuer = "https://evil.example" },
-		"expired":                  func(c *token.Claims) { c.Expiry = testNow.Add(-clockSkew).Unix() },
+		"expired":                  func(c *token.Claims) { c.Expiry = testNow.Add(-token.ClockSkew).Unix() },
 		"no expiry":                func(c *token.Claims) { c.Expiry = 0 },
 		"issued in the future":     func(c *token.Claims) { c.IssuedAt = testNow.Add(time.Minute).Unix() },
 		"no subject":               func(c *token.Claims) { c.Subject = "" },
 		"no client":                func(c *token.Claims) { c.ClientID = "" },
 		"no token ID":              func(c *token.Claims) { c.ID = "" },
 		"no actor":                 func(c *token.Claims) { c.Actor = nil },
+		"unknown key confirmation": func(c *token.Claims) { c.Confirmation = &token.Confirmation{} },
 		"actor without issuer":     func(c *token.Claims) { c.Actor.Issuer = "" },
 	}
 	for name, mutate := range tests {
@@ -126,8 +127,8 @@ func TestVerifyRejectsBadClaims(t *testing.T) {
 			c := validClaims()
 			mutate(&c)
 			_, err := v.Verify(context.Background(), sign(t, jose.ES256, is.key, "k1", token.Type, c))
-			if !errors.Is(err, ErrInvalidToken) {
-				t.Errorf("err = %v, want ErrInvalidToken", err)
+			if !errors.Is(err, token.ErrInvalid) {
+				t.Errorf("err = %v, want token.ErrInvalid", err)
 			}
 		})
 	}
@@ -161,8 +162,8 @@ func TestVerifyRejectsForgeries(t *testing.T) {
 	}
 	for name, raw := range tests {
 		t.Run(name, func(t *testing.T) {
-			if _, err := v.Verify(context.Background(), raw); !errors.Is(err, ErrInvalidToken) {
-				t.Errorf("err = %v, want ErrInvalidToken", err)
+			if _, err := v.Verify(context.Background(), raw); !errors.Is(err, token.ErrInvalid) {
+				t.Errorf("err = %v, want token.ErrInvalid", err)
 			}
 		})
 	}
@@ -173,7 +174,7 @@ func TestUnknownKeyIDsDoNotFloodTheIssuer(t *testing.T) {
 	v := is.verifier(t, fixed)
 	raw := sign(t, jose.ES256, is.key, "made-up", token.Type, validClaims())
 	for range 20 {
-		if _, err := v.Verify(context.Background(), raw); !errors.Is(err, ErrInvalidToken) {
+		if _, err := v.Verify(context.Background(), raw); !errors.Is(err, token.ErrInvalid) {
 			t.Fatalf("err = %v", err)
 		}
 	}

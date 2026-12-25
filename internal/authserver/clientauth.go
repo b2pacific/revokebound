@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/b2pacific/revokebound/token"
 )
 
 const (
@@ -16,7 +18,7 @@ const (
 	assertionJWTType = "client-authentication+jwt"
 	maxAssertionLife = 5 * time.Minute
 	maxJTILength     = 256
-	clockSkew        = 5 * time.Second
+	clockSkew        = token.ClockSkew
 )
 
 var errClient = &oauthError{Status: http.StatusUnauthorized, Code: "invalid_client", Description: "client authentication failed"}

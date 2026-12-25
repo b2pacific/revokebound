@@ -68,7 +68,7 @@ func (g *Guard) Handler(server *mcp.Server) (http.Handler, error) {
 			PropagateRequestCancellation: true})
 	bearer := auth.RequireBearerToken(g.verify, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: metadataURL,
-		ClockSkew:           clockSkew,
+		ClockSkew:           token.ClockSkew,
 	})
 
 	mux := http.NewServeMux()
@@ -98,7 +98,7 @@ func (t ToolScopes) scopes() []string {
 
 func (g *Guard) verify(ctx context.Context, raw string, _ *http.Request) (*auth.TokenInfo, error) {
 	c, err := g.Verifier.Verify(ctx, raw)
-	if errors.Is(err, ErrInvalidToken) {
+	if errors.Is(err, token.ErrInvalid) {
 		return nil, fmt.Errorf("%w: %w", auth.ErrInvalidToken, err)
 	}
 	if err != nil {

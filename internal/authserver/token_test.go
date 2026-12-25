@@ -72,11 +72,11 @@ func TestTokenIsBoundToUserAgentAudienceAndScope(t *testing.T) {
 	if c.Subject != "user-alice" || c.ClientID != "assistant" || c.Actor.Subject != "assistant" || c.Scope != "notes:read" {
 		t.Errorf("claims = %+v", c)
 	}
-	if _, err := h.verify(got.AccessToken, calendar); !errors.Is(err, resource.ErrInvalidToken) {
+	if _, err := h.verify(got.AccessToken, calendar); !errors.Is(err, token.ErrInvalid) {
 		t.Errorf("another resource accepted the token: %v", err)
 	}
-	h.now = h.now.Add(accessTokenTTL + clockSkew)
-	if _, err := h.verify(got.AccessToken, notes); !errors.Is(err, resource.ErrInvalidToken) {
+	h.now = h.now.Add(accessTokenTTL + token.ClockSkew)
+	if _, err := h.verify(got.AccessToken, notes); !errors.Is(err, token.ErrInvalid) {
 		t.Errorf("an expired token was accepted: %v", err)
 	}
 }
