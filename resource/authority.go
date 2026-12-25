@@ -5,6 +5,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/b2pacific/revokebound/audit"
 	"github.com/b2pacific/revokebound/token"
 )
 
@@ -17,6 +18,11 @@ type Authority struct {
 	// Deadline is when the confirmation stops counting. A change must commit
 	// before it. See revocation.CallLimit.
 	Deadline time.Time
+}
+
+// Event describes something the call did, for the audit log.
+func (a *Authority) Event(kind, tool, reason string) audit.Event {
+	return audit.Event{Kind: kind, Grant: a.Lineage[len(a.Lineage)-1], Token: a.Claims.ID, Tool: tool, Reason: reason}
 }
 
 // AuthorityFrom returns the authority behind a tool call, or nil.

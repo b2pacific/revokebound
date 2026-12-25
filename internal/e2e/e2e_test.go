@@ -21,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/b2pacific/revokebound/audit"
 	"github.com/b2pacific/revokebound/internal/agent"
 	"github.com/b2pacific/revokebound/internal/authserver"
 	"github.com/b2pacific/revokebound/internal/db"
@@ -33,11 +34,14 @@ import (
 const callback = "http://127.0.0.1:9402/callback"
 
 type system struct {
-	t     *testing.T
-	notes string        // resource identifier
-	db    *pgxpool.Pool // the notes database
-	agent *agent.Client // the user's assistant
-	sub   *agent.Client // a helper the assistant may delegate reading to
+	t      *testing.T
+	notes  string        // resource identifier
+	db     *pgxpool.Pool // the notes database
+	auth   *pgxpool.Pool // the authorization server\'s database
+	as     *authserver.Server
+	outbox *audit.Outbox
+	agent  *agent.Client // the user's assistant
+	sub    *agent.Client // a helper the assistant may delegate reading to
 }
 
 func newKey(t *testing.T, id string) jose.JSONWebKey {
@@ -69,8 +73,9 @@ func start(t *testing.T) *system {
 	user := func(id, name string) authserver.User {
 		return authserver.User{ID: id, Username: name, PasswordHash: string(hash)}
 	}
+	authDSN := pgtest.NewDatabase(t)
 	as, err := authserver.New(ctx, authserver.Options{
-		DatabaseURL: pgtest.NewDatabase(t), KeyEncryptionKey: bytes.Repeat([]byte{1}, 32), Log: log,
+		DatabaseURL: authDSN, KeyEncryptionKey: bytes.Repeat([]byte{1}, 32), Log: log,
 		Config: &authserver.Config{
 			Issuer: issuer,
 			Resources: []authserver.Resource{{ID: notesID, Name: "Notes", EventsURL: "http://" + notesHTTP.Listener.Addr().String() + revocation.Path, Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{notesKey.Public()}}, Scopes: []authserver.Scope{
@@ -93,6 +98,11 @@ func start(t *testing.T) *system {
 	asHTTP.Start()
 	t.Cleanup(asHTTP.Close)
 
+	authPool, err := pgxpool.New(ctx, authDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(authPool.Close)
 	pool, err := db.Open(ctx, pgtest.NewDatabase(t), notes.Migrations())
 	if err != nil {
 		t.Fatal(err)
@@ -106,13 +116,14 @@ func start(t *testing.T) *system {
 		t.Fatal(err)
 	}
 	in := &resource.Introspector{Issuer: issuer, Resource: notesID, URL: issuer + "/introspect", Key: notesKey}
-	if notesHTTP.Config.Handler, err = notes.Handler(pool, v, in, log); err != nil {
+	outbox := &audit.Outbox{Pool: pool, Issuer: issuer, Resource: notesID, URL: issuer + "/audit", Key: notesKey}
+	if notesHTTP.Config.Handler, err = notes.Handler(pool, v, in, outbox, log); err != nil {
 		t.Fatal(err)
 	}
 	notesHTTP.Start()
 	t.Cleanup(notesHTTP.Close)
 
-	return &system{t: t, notes: notesID, db: pool,
+	return &system{t: t, notes: notesID, db: pool, auth: authPool, as: as, outbox: outbox,
 		agent: &agent.Client{ID: "assistant", Key: jwk, ProofKey: newKey(t, ""), RedirectURI: callback, HTTP: &http.Client{}},
 		sub:   &agent.Client{ID: "researcher", Key: subKey, ProofKey: newKey(t, ""), HTTP: &http.Client{}}}
 }

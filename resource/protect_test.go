@@ -2,11 +2,13 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +18,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/b2pacific/revokebound/audit"
 	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/revocation"
 	"github.com/b2pacific/revokebound/token"
@@ -61,6 +64,9 @@ type guarded struct {
 	key                   jose.JSONWebKey // the agent's proof key
 	is                    *issuer
 	revoked               []string
+	mu                    sync.Mutex
+	events                []string
+	auditDown             bool
 	reads, writes, hidden atomic.Int32
 }
 
@@ -80,6 +86,7 @@ func newGuarded(t *testing.T, bearer bool) *guarded {
 	guard := &Guard{Verifier: g.is.verifier(t, time.Now), Name: "Test", AllowBearer: bearer,
 		Introspector: &Introspector{Issuer: testIssuer, Resource: testResource, URL: g.as.URL, Key: jose.JSONWebKey{Key: newKey(t)}},
 		Proofs:       &dpop.Verifier{Replay: &memoryReplay{}, Now: time.Now}, Log: slog.New(slog.DiscardHandler),
+		Audit:     g.audit,
 		OnRevoked: func(_ context.Context, e revocation.Event) error { g.revoked = append(g.revoked, e.Grant); return nil },
 		Tools:     ToolScopes{"read": "notes:read", "write": "notes:write"}}
 	h, err := guard.Handler(server)
@@ -89,6 +96,16 @@ func newGuarded(t *testing.T, bearer bool) *guarded {
 	g.Server = httptest.NewServer(h)
 	t.Cleanup(g.Close)
 	return g
+}
+
+func (g *guarded) audit(_ context.Context, e audit.Event) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.auditDown {
+		return errors.New("audit is down")
+	}
+	g.events = append(g.events, e.Kind+" "+e.Tool)
+	return nil
 }
 
 // post sends a request as the agent would, with a fresh proof.
@@ -223,5 +240,21 @@ func TestInnerCheckHoldsAlone(t *testing.T) {
 	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "write"}}
 	if _, err := h(context.Background(), callMethod, req); err == nil || ran {
 		t.Errorf("err = %v, ran = %v", err, ran)
+	}
+}
+
+func TestCallsAndRefusalsAreRecorded(t *testing.T) {
+	g := newGuarded(t, false)
+	raw := g.token(t, "notes:read")
+	g.post(t, raw, call("read"))
+	g.post(t, raw, call("write"))
+	g.post(t, raw, call(`x\u0000`+strings.Repeat("y", 500)))
+	want := []string{"tool.called read", "tool.refused write", `tool.refused "x\x00` + strings.Repeat("y", 54)}
+	if !slices.Equal(g.events, want) {
+		t.Errorf("events = %q, want %q", g.events, want)
+	}
+	g.auditDown = true
+	if g.post(t, raw, call("read")); g.reads.Load() != 1 {
+		t.Error("a call ran without a record")
 	}
 }

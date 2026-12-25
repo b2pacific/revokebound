@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -17,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
+	"github.com/b2pacific/revokebound/audit"
 	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/revocation"
 	"github.com/b2pacific/revokebound/token"
@@ -44,6 +46,9 @@ type Guard struct {
 	// steals such a token can use it until it expires or is revoked.
 	AllowBearer bool
 	Tools       ToolScopes
+	// Audit records what callers did. A call that cannot be recorded does not
+	// run. See audit.Outbox.
+	Audit func(context.Context, audit.Event) error
 	// OnRevoked is told about each revocation. It must not return nil before
 	// running calls have lost the ability to make changes; see fence.Close.
 	OnRevoked func(context.Context, revocation.Event) error
@@ -63,8 +68,8 @@ func MetadataPath(resource string) (string, error) {
 
 // Handler serves the MCP server at its resource path, with its metadata.
 func (g *Guard) Handler(server *mcp.Server) (http.Handler, error) {
-	if g.Verifier == nil || g.Introspector == nil || g.Proofs == nil || g.OnRevoked == nil || g.Log == nil {
-		return nil, errors.New("verifier, introspector, proofs, revocation handler and log are required")
+	if g.Verifier == nil || g.Introspector == nil || g.Proofs == nil || g.OnRevoked == nil || g.Audit == nil || g.Log == nil {
+		return nil, errors.New("verifier, introspector, proofs, revocation handler, audit and log are required")
 	}
 	res, err := url.Parse(g.Verifier.resource)
 	if err != nil {
@@ -138,6 +143,7 @@ func (g *Guard) challengeScope(metadataURL string, next http.Handler) http.Handl
 			scope, known := g.Tools[msg.Params.Name]
 			a, _ := r.Context().Value(authorityContextKey{}).(*Authority)
 			if known && (a == nil || !a.Claims.HasScope(scope)) {
+				g.recordRefusal(r.Context(), a, msg.Params.Name, "insufficient scope")
 				g.challenge(w, metadataURL, "insufficient_scope", scope)
 				http.Error(w, "insufficient scope", http.StatusForbidden)
 				return
@@ -158,18 +164,38 @@ func (g *Guard) authorizeCall(next mcp.MethodHandler) mcp.MethodHandler {
 		if !ok || call.Params == nil {
 			return nil, forbidden("malformed tool call")
 		}
+		a := AuthorityFrom(call)
 		scope, known := g.Tools[call.Params.Name]
 		if !known {
+			g.recordRefusal(ctx, a, call.Params.Name, "tool is not available")
 			return nil, forbidden("tool is not available")
 		}
-		a := AuthorityFrom(call)
 		if a == nil || !a.Claims.HasScope(scope) {
+			g.recordRefusal(ctx, a, call.Params.Name, "insufficient scope")
 			return nil, forbidden("insufficient scope")
+		}
+		if err := g.Audit(ctx, a.Event(audit.Called, call.Params.Name, "")); err != nil {
+			g.Log.ErrorContext(ctx, "cannot record a tool call", "error", err)
+			return nil, forbidden("the call could not be recorded, so it did not run")
 		}
 		// Reads end here too, although what they already returned is gone.
 		ctx, cancel := context.WithDeadline(ctx, a.Deadline)
 		defer cancel()
 		return next(ctx, method, req)
+	}
+}
+
+func (g *Guard) recordRefusal(ctx context.Context, a *Authority, tool, reason string) {
+	if a == nil {
+		return
+	}
+	// The name comes from the caller and may be anything.
+	if _, known := g.Tools[tool]; !known {
+		tool = strconv.QuoteToASCII(tool)
+		tool = tool[:min(len(tool), 60)]
+	}
+	if err := g.Audit(ctx, a.Event(audit.Refused, tool, reason)); err != nil {
+		g.Log.ErrorContext(ctx, "cannot record a refusal", "error", err) // refused all the same
 	}
 }
 

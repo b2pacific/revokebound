@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/b2pacific/revokebound/audit"
 	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/fence"
 	"github.com/b2pacific/revokebound/internal/replay"
@@ -56,21 +57,22 @@ type Note struct {
 }
 
 type service struct {
-	pool  *pgxpool.Pool
-	fence *fence.Fence
-	log   *slog.Logger
+	pool   *pgxpool.Pool
+	fence  *fence.Fence
+	outbox *audit.Outbox
+	log    *slog.Logger
 }
 
 // Handler returns the MCP server, protected by tokens from an authorization
 // server.
-func Handler(pool *pgxpool.Pool, verifier *resource.Verifier, introspector *resource.Introspector, log *slog.Logger) (http.Handler, error) {
-	s := &service{pool: pool, fence: &fence.Fence{Pool: pool}, log: log}
+func Handler(pool *pgxpool.Pool, verifier *resource.Verifier, introspector *resource.Introspector, outbox *audit.Outbox, log *slog.Logger) (http.Handler, error) {
+	s := &service{pool: pool, outbox: outbox, fence: &fence.Fence{Pool: pool}, log: log}
 	server := mcp.NewServer(&mcp.Implementation{Name: "revokebound-notes", Version: "0.1.0"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_notes", Description: "List the user's most recent notes.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, s.list)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_note", Description: "Create a note for the user."}, s.create)
 	mcp.AddTool(server, &mcp.Tool{Name: "write_digest", Description: "Summarise the user's notes into a new note. Takes a few seconds."}, s.digest)
-	guard := &resource.Guard{Verifier: verifier, Introspector: introspector, Name: "Notes", Log: log, OnRevoked: s.fence.Close,
+	guard := &resource.Guard{Verifier: verifier, Introspector: introspector, Name: "Notes", Log: log, OnRevoked: s.fence.Close, Audit: outbox.Record,
 		Proofs: &dpop.Verifier{Replay: replay.Store{Pool: pool}, Now: time.Now},
 		Tools:  resource.ToolScopes{"list_notes": ScopeRead, "create_note": ScopeWrite, "write_digest": ScopeWrite}}
 	return guard.Handler(server)
@@ -138,10 +140,17 @@ func (s *service) save(ctx context.Context, tool string, a *resource.Authority, 
 		if err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, "INSERT INTO notes (owner, created_by, title, body) VALUES ($1, $2, $3, $4) RETURNING id",
-			a.Claims.Subject, a.Claims.Actor.Subject, in.Title, in.Body).Scan(&out.ID)
+		if err := tx.QueryRow(ctx, "INSERT INTO notes (owner, created_by, title, body) VALUES ($1, $2, $3, $4) RETURNING id",
+			a.Claims.Subject, a.Claims.Actor.Subject, in.Title, in.Body).Scan(&out.ID); err != nil {
+			return err
+		}
+		return audit.Add(ctx, tx, a.Event(audit.Saved, tool, ""))
 	})
 	if errors.Is(err, fence.ErrRevoked) || errors.Is(err, fence.ErrTooLate) {
+		// The call's own context may be over already.
+		if err := s.outbox.Record(context.WithoutCancel(ctx), a.Event(audit.Stopped, tool, err.Error())); err != nil {
+			s.log.ErrorContext(ctx, "cannot record a stopped call", "error", err)
+		}
 		return nil, createOutput{}, err
 	}
 	if errors.Is(err, fence.ErrUnknown) {

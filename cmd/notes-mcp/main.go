@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/b2pacific/revokebound/audit"
 	"github.com/b2pacific/revokebound/fence"
 	"github.com/b2pacific/revokebound/internal/db"
 	"github.com/b2pacific/revokebound/internal/notes"
@@ -56,12 +57,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	in := &resource.Introspector{Issuer: issuer, Resource: id, URL: issuer + "/introspect", Key: key, Client: client}
-	h, err := notes.Handler(pool, v, in, log)
+	outbox := &audit.Outbox{Pool: pool, Issuer: issuer, Resource: id, URL: issuer + "/audit", Key: key, Client: client}
+	h, err := notes.Handler(pool, v, in, outbox, log)
 	if err != nil {
 		return err
 	}
 	go service.Every(ctx, log, time.Minute, "purge", func(ctx context.Context) error {
 		return errors.Join(replay.Store{Pool: pool}.Purge(ctx, time.Now()), (&fence.Fence{Pool: pool}).Purge(ctx))
 	})
+	go service.Every(ctx, log, time.Second, "forward audit events", outbox.Forward)
 	return service.Serve(ctx, log, addr, h)
 }
