@@ -72,6 +72,8 @@ func (s *Server) Close() { s.pool.Close() }
 // Handler returns the server's HTTP routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /authorize", s.authorize)
+	mux.HandleFunc("POST /consent", s.form(s.consent))
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.form(s.login))
 	mux.Handle("GET /style.css", http.FileServerFS(pagesDir()))
