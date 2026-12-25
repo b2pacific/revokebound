@@ -10,12 +10,11 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/b2pacific/revokebound/internal/assertion"
 	"github.com/b2pacific/revokebound/token"
 )
 
 const (
-	assertionType    = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
-	assertionJWTType = "client-authentication+jwt"
 	maxAssertionLife = 5 * time.Minute
 	maxJTILength     = 256
 	clockSkew        = token.ClockSkew
@@ -73,7 +72,7 @@ func (s *Server) authenticate(ctx context.Context, form url.Values, find findKey
 type findKeys func(id string) (jose.JSONWebKeySet, bool)
 
 func (s *Server) checkAssertion(ctx context.Context, form url.Values, find findKeys) (reason string, _ error) {
-	if form.Get("client_assertion_type") != assertionType {
+	if form.Get("client_assertion_type") != assertion.Type {
 		return "no client assertion", nil
 	}
 	parsed, err := jwt.ParseSigned(form.Get("client_assertion"), []jose.SignatureAlgorithm{jose.ES256})
@@ -83,7 +82,7 @@ func (s *Server) checkAssertion(ctx context.Context, form url.Values, find findK
 	header := parsed.Headers[0]
 	// RFC 10070 recommends the explicit type. Older clients send "JWT" or none.
 	switch typ, _ := header.ExtraHeaders[jose.HeaderType].(string); typ {
-	case assertionJWTType, "JWT", "":
+	case assertion.JWTType, "JWT", "":
 	default:
 		return "JWT of another type", nil
 	}

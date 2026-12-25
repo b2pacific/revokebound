@@ -14,6 +14,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/b2pacific/revokebound/internal/assertion"
 	"github.com/b2pacific/revokebound/token"
 )
 
@@ -39,8 +40,8 @@ func (h *harness) assertionClaims(client string) map[string]any {
 
 // clientForm returns form values that authenticate the client once.
 func (h *harness) clientForm(client string) url.Values {
-	return url.Values{"client_assertion_type": {assertionType},
-		"client_assertion": {h.assertion(client, assertionJWTType, h.assertionClaims(client))}}
+	return url.Values{"client_assertion_type": {assertion.Type},
+		"client_assertion": {h.assertion(client, assertion.JWTType, h.assertionClaims(client))}}
 }
 
 func TestClientAuthentication(t *testing.T) {
@@ -51,30 +52,30 @@ func TestClientAuthentication(t *testing.T) {
 		return c
 	}
 	tests := []struct {
-		name      string
-		assertion string
-		ok        bool
+		name string
+		raw  string
+		ok   bool
 	}{
-		{"valid", h.assertion("assistant", assertionJWTType, h.assertionClaims("assistant")), true},
+		{"valid", h.assertion("assistant", assertion.JWTType, h.assertionClaims("assistant")), true},
 		{"valid, untyped JWT", h.assertion("assistant", "JWT", h.assertionClaims("assistant")), true},
-		{"signed by another client", h.assertion("other", assertionJWTType, h.assertionClaims("assistant")), false},
+		{"signed by another client", h.assertion("other", assertion.JWTType, h.assertionClaims("assistant")), false},
 		{"access token as assertion", h.assertion("assistant", token.Type, h.assertionClaims("assistant")), false},
-		{"unknown client", h.assertion("assistant", assertionJWTType, h.assertionClaims("ghost")), false},
-		{"issuer is not the client", h.assertion("assistant", assertionJWTType, with("iss", "other")), false},
-		{"for another server", h.assertion("assistant", assertionJWTType, with("aud", "https://evil.example")), false},
-		{"for the token endpoint", h.assertion("assistant", assertionJWTType, with("aud", h.cfg.Issuer+"/token")), false},
-		{"for several servers", h.assertion("assistant", assertionJWTType, with("aud", []string{h.cfg.Issuer, "https://evil.example"})), false},
-		{"expired", h.assertion("assistant", assertionJWTType, with("exp", h.now.Add(-time.Minute).Unix())), false},
-		{"no expiry", h.assertion("assistant", assertionJWTType, with("exp", nil)), false},
-		{"lives too long", h.assertion("assistant", assertionJWTType, with("exp", h.now.Add(time.Hour).Unix())), false},
-		{"no jti", h.assertion("assistant", assertionJWTType, with("jti", "")), false},
-		{"huge jti", h.assertion("assistant", assertionJWTType, with("jti", strings.Repeat("x", 1000))), false},
+		{"unknown client", h.assertion("assistant", assertion.JWTType, h.assertionClaims("ghost")), false},
+		{"issuer is not the client", h.assertion("assistant", assertion.JWTType, with("iss", "other")), false},
+		{"for another server", h.assertion("assistant", assertion.JWTType, with("aud", "https://evil.example")), false},
+		{"for the token endpoint", h.assertion("assistant", assertion.JWTType, with("aud", h.cfg.Issuer+"/token")), false},
+		{"for several servers", h.assertion("assistant", assertion.JWTType, with("aud", []string{h.cfg.Issuer, "https://evil.example"})), false},
+		{"expired", h.assertion("assistant", assertion.JWTType, with("exp", h.now.Add(-time.Minute).Unix())), false},
+		{"no expiry", h.assertion("assistant", assertion.JWTType, with("exp", nil)), false},
+		{"lives too long", h.assertion("assistant", assertion.JWTType, with("exp", h.now.Add(time.Hour).Unix())), false},
+		{"no jti", h.assertion("assistant", assertion.JWTType, with("jti", "")), false},
+		{"huge jti", h.assertion("assistant", assertion.JWTType, with("jti", strings.Repeat("x", 1000))), false},
 		{"missing", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c, err := h.authenticateClient(context.Background(),
-				url.Values{"client_assertion_type": {assertionType}, "client_assertion": {tt.assertion}})
+				url.Values{"client_assertion_type": {assertion.Type}, "client_assertion": {tt.raw}})
 			if tt.ok && (err != nil || c.ID != "assistant") {
 				t.Errorf("client = %v, err = %v", c, err)
 			}
