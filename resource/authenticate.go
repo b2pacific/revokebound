@@ -6,14 +6,16 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
 	"github.com/b2pacific/revokebound/dpop"
+	"github.com/b2pacific/revokebound/revocation"
 	"github.com/b2pacific/revokebound/token"
 )
 
-type claimsContextKey struct{}
+type authorityContextKey struct{}
 
 // refusal is a reason to turn a request away with a challenge.
 type refusal struct {
@@ -27,7 +29,7 @@ func (r *refusal) Error() string { return r.reason }
 // at the authorization server, and presented by the holder of its key.
 func (g *Guard) authenticate(metadataURL string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, raw, err := g.check(r)
+		a, raw, err := g.check(r)
 		var no *refusal
 		if errors.As(err, &no) {
 			g.challenge(w, metadataURL, no.code, "")
@@ -42,7 +44,7 @@ func (g *Guard) authenticate(metadataURL string, next http.Handler) http.Handler
 		}
 		// The SDK hands tools their token info only through its own bearer
 		// middleware, which does not know the DPoP scheme. Translate for it.
-		r = r.Clone(context.WithValue(r.Context(), claimsContextKey{}, c))
+		r = r.Clone(context.WithValue(r.Context(), authorityContextKey{}, a))
 		r.Header.Set("Authorization", "Bearer "+raw)
 		r.Header.Del(dpop.Header)
 		next.ServeHTTP(w, r)
@@ -51,7 +53,7 @@ func (g *Guard) authenticate(metadataURL string, next http.Handler) http.Handler
 
 // check runs the cheap local checks first, so that junk never causes a database
 // write or a call to the authorization server.
-func (g *Guard) check(r *http.Request) (*token.Claims, string, error) {
+func (g *Guard) check(r *http.Request) (*Authority, string, error) {
 	values := r.Header.Values("Authorization")
 	if len(values) == 0 {
 		return nil, "", &refusal{reason: "an access token is required"}
@@ -87,14 +89,16 @@ func (g *Guard) check(r *http.Request) (*token.Claims, string, error) {
 		return nil, "", &refusal{"invalid_token", "this server requires tokens bound to a DPoP key"}
 	}
 
-	active, err := g.Introspector.Active(r.Context(), raw)
+	// The clock starts before the question is asked, not when the answer comes.
+	deadline := time.Now().Add(revocation.CallLimit)
+	lineage, err := g.Introspector.Lineage(r.Context(), raw)
 	if err != nil {
 		return nil, "", err
 	}
-	if !active {
+	if len(lineage) == 0 {
 		return nil, "", &refusal{"invalid_token", "the token is no longer active"}
 	}
-	return c, raw, nil
+	return &Authority{Claims: c, Lineage: lineage, Deadline: deadline}, raw, nil
 }
 
 // challenge tells the client how to authenticate (RFC 9449, section 7.1, and
@@ -114,12 +118,13 @@ func (g *Guard) challenge(w http.ResponseWriter, metadataURL, code, scope string
 	}
 }
 
-// tokenInfo passes the claims that authenticate checked on to the SDK.
+// tokenInfo passes the authority that authenticate confirmed on to the SDK.
 func tokenInfo(ctx context.Context, _ string, _ *http.Request) (*auth.TokenInfo, error) {
-	c, _ := ctx.Value(claimsContextKey{}).(*token.Claims)
-	if c == nil {
+	a, _ := ctx.Value(authorityContextKey{}).(*Authority)
+	if a == nil {
 		return nil, auth.ErrInvalidToken
 	}
+	c := a.Claims
 	return &auth.TokenInfo{UserID: c.Subject, Scopes: c.Scopes(), Expiration: c.ExpiresAt(),
-		Extra: map[string]any{claimsKey: c}}, nil
+		Extra: map[string]any{authorityKey: a}}, nil
 }

@@ -28,19 +28,19 @@ type Introspector struct {
 	Client   *http.Client    // defaults to http.DefaultClient
 }
 
-// Active reports whether the token is usable right now. Answers are never
-// cached, because a cached answer would delay revocation. Callers must refuse
-// the token when there is an error.
-func (i *Introspector) Active(ctx context.Context, raw string) (bool, error) {
+// Lineage returns the grants a token depends on, or nil if the token is no
+// longer usable. Answers are never cached, because a cached answer would delay
+// revocation. Callers must refuse the token when there is an error.
+func (i *Introspector) Lineage(ctx context.Context, raw string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, introspectionTimeout)
 	defer cancel()
 	form := url.Values{"token": {raw}, "token_type_hint": {"access_token"}}
 	if err := assertion.AddTo(form, i.Resource, i.Key, i.Issuer, time.Now()); err != nil {
-		return false, err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, i.URL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := http.Client{}
@@ -51,17 +51,24 @@ func (i *Introspector) Active(ctx context.Context, raw string) (bool, error) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("unexpected redirect") }
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("introspection: %w", err)
+		return nil, fmt.Errorf("introspection: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("introspection: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("introspection: status %d", resp.StatusCode)
 	}
 	var out struct {
-		Active bool `json:"active"`
+		Active  bool     `json:"active"`
+		Lineage []string `json:"revokebound_lineage"` // our own extension
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
-		return false, fmt.Errorf("introspection: %w", err)
+		return nil, fmt.Errorf("introspection: %w", err)
 	}
-	return out.Active, nil
+	if !out.Active {
+		return nil, nil
+	}
+	if len(out.Lineage) == 0 {
+		return nil, errors.New("introspection: the authorization server does not report grant lineage")
+	}
+	return out.Lineage, nil
 }

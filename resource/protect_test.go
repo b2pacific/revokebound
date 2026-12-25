@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/b2pacific/revokebound/dpop"
+	"github.com/b2pacific/revokebound/revocation"
 	"github.com/b2pacific/revokebound/token"
 )
 
@@ -41,7 +42,7 @@ func newAuthServer(t *testing.T) *authServer {
 			http.Redirect(w, r, "/elsewhere", s)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"active":%t}`, !as.inactive.Load())
+		_, _ = fmt.Fprintf(w, `{"active":%t,"revokebound_lineage":["g1"]}`, !as.inactive.Load())
 	}))
 	t.Cleanup(as.Close)
 	return as
@@ -59,6 +60,7 @@ type guarded struct {
 	as                    *authServer
 	key                   jose.JSONWebKey // the agent's proof key
 	is                    *issuer
+	revoked               []string
 	reads, writes, hidden atomic.Int32
 }
 
@@ -78,7 +80,8 @@ func newGuarded(t *testing.T, bearer bool) *guarded {
 	guard := &Guard{Verifier: g.is.verifier(t, time.Now), Name: "Test", AllowBearer: bearer,
 		Introspector: &Introspector{Issuer: testIssuer, Resource: testResource, URL: g.as.URL, Key: jose.JSONWebKey{Key: newKey(t)}},
 		Proofs:       &dpop.Verifier{Replay: &memoryReplay{}, Now: time.Now}, Log: slog.New(slog.DiscardHandler),
-		Tools: ToolScopes{"read": "notes:read", "write": "notes:write"}}
+		OnRevoked: func(_ context.Context, e revocation.Event) error { g.revoked = append(g.revoked, e.Grant); return nil },
+		Tools:     ToolScopes{"read": "notes:read", "write": "notes:write"}}
 	h, err := guard.Handler(server)
 	if err != nil {
 		t.Fatal(err)
