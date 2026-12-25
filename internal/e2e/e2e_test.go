@@ -32,8 +32,9 @@ const callback = "http://127.0.0.1:9402/callback"
 
 type system struct {
 	t     *testing.T
-	notes string // resource identifier
-	agent *agent.Client
+	notes string        // resource identifier
+	agent *agent.Client // the user's assistant
+	sub   *agent.Client // a helper the assistant may delegate reading to
 }
 
 func newKey(t *testing.T, id string) jose.JSONWebKey {
@@ -51,11 +52,7 @@ func start(t *testing.T) *system {
 	ctx := context.Background()
 	log := slog.New(slog.DiscardHandler)
 
-	jwk, notesKey := newKey(t, "assistant-1"), newKey(t, "notes-1")
-	proofKey, err := agent.NewProofKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	jwk, subKey, notesKey := newKey(t, "assistant-1"), newKey(t, "researcher-1"), newKey(t, "notes-1")
 	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -77,8 +74,11 @@ func start(t *testing.T) *system {
 				{Name: notes.ScopeRead, Description: "Read your notes"},
 				{Name: notes.ScopeWrite, Description: "Create notes", Writes: true}}}},
 			Clients: []authserver.Client{{ID: "assistant", Name: "Assistant", RedirectURIs: []string{callback},
-				Keys:    jose.JSONWebKeySet{Keys: []jose.JSONWebKey{jwk.Public()}},
-				Allowed: map[string][]string{notesID: {notes.ScopeRead, notes.ScopeWrite}}}},
+				Keys:        jose.JSONWebKeySet{Keys: []jose.JSONWebKey{jwk.Public()}},
+				Allowed:     map[string][]string{notesID: {notes.ScopeRead, notes.ScopeWrite}},
+				DelegatesTo: []string{"researcher"}},
+				{ID: "researcher", Name: "Researcher", Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{subKey.Public()}},
+					Allowed: map[string][]string{notesID: {notes.ScopeRead}}}},
 			Users: []authserver.User{user("user-alice", "alice"), user("user-bob", "bob")},
 		},
 	})
@@ -110,7 +110,8 @@ func start(t *testing.T) *system {
 	t.Cleanup(notesHTTP.Close)
 
 	return &system{t: t, notes: notesID,
-		agent: &agent.Client{ID: "assistant", Key: jwk, ProofKey: proofKey, RedirectURI: callback, HTTP: &http.Client{}}}
+		agent: &agent.Client{ID: "assistant", Key: jwk, ProofKey: newKey(t, ""), RedirectURI: callback, HTTP: &http.Client{}},
+		sub:   &agent.Client{ID: "researcher", Key: subKey, ProofKey: newKey(t, ""), HTTP: &http.Client{}}}
 }
 
 // authorize runs discovery, consent and the code exchange.
@@ -250,5 +251,42 @@ func TestSessionOutlivesItsAccessToken(t *testing.T) {
 	defer func() { _ = session.Close() }()
 	if n := len(s.list(session)); n != 2 {
 		t.Errorf("%d notes, want 2", n)
+	}
+}
+
+func TestSubAgentGetsOnlyWhatItWasGiven(t *testing.T) {
+	s := start(t)
+	ctx := t.Context()
+	server, tok, err := s.authorize(&agent.ScriptedUser{Username: "alice", Password: "pw", Approve: true}, notes.ScopeRead, notes.ScopeWrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.agent.Delegate(ctx, server, tok, "researcher", notes.ScopeRead, notes.ScopeWrite); err == nil {
+		t.Error("write access was delegated to an agent that may never write")
+	}
+	handOff, err := s.agent.Delegate(ctx, server, tok, "researcher", notes.ScopeRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subTok, err := s.sub.Accept(ctx, server, handOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.sub.Connect(ctx, server, subTok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	if n := len(s.list(session)); n != 2 {
+		t.Errorf("the sub-agent sees %d notes, want 2", n)
+	}
+	if err := create(t, session, "Not allowed"); err == nil {
+		t.Error("the sub-agent could write")
+	}
+	// The hand-off token is bound to the assistant, so holding it is not enough.
+	stolen, err := s.sub.Connect(ctx, server, &agent.Token{AccessToken: handOff})
+	if err == nil {
+		_ = stolen.Close()
+		t.Error("the hand-off token worked at the MCP server for another agent")
 	}
 }

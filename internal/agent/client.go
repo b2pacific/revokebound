@@ -25,6 +25,7 @@ import (
 
 	"github.com/b2pacific/revokebound/dpop"
 	"github.com/b2pacific/revokebound/internal/assertion"
+	"github.com/b2pacific/revokebound/token"
 )
 
 // refreshBefore is how early a token is replaced, so that it does not expire on
@@ -193,6 +194,28 @@ func (c *Client) token(ctx context.Context, server *Server, form url.Values) (*T
 	}
 	out.Expires = time.Now().Add(time.Duration(out.ExpiresIn) * time.Second)
 	return &out.Token, nil
+}
+
+const exchangeGrant = "urn:ietf:params:oauth:grant-type:token-exchange"
+
+// Delegate hands part of the agent's authority to another agent. The result is
+// useless to anyone but that agent, which must redeem it with Accept within a
+// minute.
+func (c *Client) Delegate(ctx context.Context, server *Server, t *Token, to string, scopes ...string) (handOff string, err error) {
+	out, err := c.token(ctx, server, url.Values{"grant_type": {exchangeGrant}, "subject_token": {t.AccessToken},
+		"subject_token_type": {token.TypeURI}, "resource": {server.Resource}, "scope": {strings.Join(scopes, " ")},
+		"delegate_to": {to}}) // our own extension to RFC 8693
+	if err != nil {
+		return "", err
+	}
+	return out.AccessToken, nil
+}
+
+// Accept redeems what another agent handed over, using this agent's own
+// identity and key.
+func (c *Client) Accept(ctx context.Context, server *Server, handOff string) (*Token, error) {
+	return c.token(ctx, server, url.Values{"grant_type": {exchangeGrant}, "subject_token": {handOff},
+		"subject_token_type": {token.TypeURI}, "resource": {server.Resource}})
 }
 
 // Refresh gets a new access token under the same grant.
