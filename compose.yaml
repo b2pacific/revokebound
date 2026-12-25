@@ -87,6 +87,24 @@ services:
     read_only: true
     cap_drop: [ALL]
 
+  # Optional: a real model instead of the scripted agent. Needs an API key.
+  llm:
+    build: { context: ., target: llm }
+    image: revokebound-llm:local
+    profiles: [llm]
+    entrypoint: ["/llm-agent"]
+    network_mode: service:authserver
+    environment:
+      ANTHROPIC_API_KEY: # taken from your shell
+      RESOURCE: http://localhost:9401/mcp
+      AGENT_KEY_FILE: /run/secrets-agent/assistant.jwk
+      USER_PASSWORD_FILE: /run/secrets-user/password # used by the scripted user only
+    volumes:
+      - secrets-agent:/run/secrets-agent:ro
+      - secrets-user:/run/secrets-user:ro
+    read_only: true
+    cap_drop: [ALL]
+
 volumes:
   data:
   secrets-postgres:
