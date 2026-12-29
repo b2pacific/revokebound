@@ -56,7 +56,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("key-encryption key: %w", err)
 	}
-	s, err := authserver.New(ctx, authserver.Options{Config: cfg, DatabaseURL: dsn, KeyEncryptionKey: kek, Log: log})
+	s, err := authserver.New(ctx, authserver.Options{Config: cfg, DatabaseURL: dsn, KeyEncryptionKey: kek, Log: log,
+		KeepUsers: len(os.Args) > 1})
 	if err != nil {
 		return err
 	}

@@ -96,22 +96,66 @@ func TestLogout(t *testing.T) {
 	if resp, _ := here.post("/logout", nil); resp.StatusCode != http.StatusSeeOther {
 		t.Errorf("a second time: status %d", resp.StatusCode)
 	}
+	if _, body := elsewhere.get(activityPath); strings.Count(body, "You logged out") != 1 {
+		t.Error("the activity page does not show the one logout")
+	}
+}
+
+// restart starts the server again with other local accounts.
+func (h *harness) restart(users []User, keep bool) {
+	h.t.Helper()
+	cfg, old := *h.cfg, h.Server
+	cfg.Users = users
+	s, err := New(context.Background(), Options{Config: &cfg, DatabaseURL: old.pool.Config().ConnString(), KeepUsers: keep,
+		KeyEncryptionKey: bytes.Repeat([]byte{7}, KeyEncryptionKeySize), Log: slog.New(slog.DiscardHandler), Now: old.now})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.Server = s
+	old.Close()
+}
+
+func TestUsernameCanGoToAnotherAccount(t *testing.T) {
+	h := newHarness(t)
+	alice, bob := h.cfg.Users[0], h.cfg.Users[1]
+	check := func(username, want string) {
+		t.Helper()
+		if id, err := h.checkPassword(t.Context(), username, testPassword); id != want || err != nil {
+			t.Errorf("%s logs in as %q, want %q, %v", username, id, want, err)
+		}
+	}
+	second := alice
+	second.ID = "user-alice-2"
+	h.restart([]User{second, bob}, false) // in one step
+	check("alice", second.ID)
+	h.restart([]User{bob}, false)
+	check("alice", "")
+	h.restart([]User{alice, bob}, false) // after a while
+	check("alice", alice.ID)
+	alice.Username, bob.Username = bob.Username, alice.Username
+	h.restart([]User{alice, bob}, false)
+	check("alice", bob.ID)
+	check("bob", alice.ID)
+}
+
+// A quick answer would tell a stranger who had an account.
+func TestRemovedUserTakesAsLongAsAnUnknownOne(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.pool.Exec(t.Context(), "UPDATE users SET password_hash = '' WHERE username = 'alice'"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if id, err := h.checkPassword(t.Context(), "alice", testPassword); id != "" || err != nil {
+		t.Errorf("id %q, %v", id, err)
+	}
+	if d := time.Since(start); d < 15*time.Millisecond { // a real hash takes about 50 ms
+		t.Errorf("the answer took only %v", d)
+	}
 }
 
 func TestRemovedUserLosesAccess(t *testing.T) {
 	h := newHarness(t)
-	restart := func(users []User) {
-		t.Helper()
-		cfg, old := *h.cfg, h.Server
-		cfg.Users = users
-		s, err := New(context.Background(), Options{Config: &cfg, DatabaseURL: old.pool.Config().ConnString(),
-			KeyEncryptionKey: bytes.Repeat([]byte{7}, KeyEncryptionKeySize), Log: slog.New(slog.DiscardHandler), Now: old.now})
-		if err != nil {
-			t.Fatal(err)
-		}
-		h.Server = s
-		old.Close()
-	}
+	restart := func(users []User) { t.Helper(); h.restart(users, false) }
 	login := func(user string) int {
 		resp, _ := h.browser().post("/login", url.Values{"username": {user}, "password": {testPassword}, "next": {grantsPath}})
 		return resp.StatusCode
@@ -127,6 +171,10 @@ func TestRemovedUserLosesAccess(t *testing.T) {
 	}
 	both := h.cfg.Users
 
+	h.restart(both[1:], true) // a command, such as verify-audit
+	if got, _, _ := h.introspectAs(notes, tok); !got.Active || !alice.loggedIn() {
+		t.Error("a command ended a user's access")
+	}
 	restart(both[1:]) // without alice
 	if s := login("alice"); s != http.StatusUnauthorized {
 		t.Errorf("a removed user logs in: status %d", s)

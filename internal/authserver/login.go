@@ -29,6 +29,13 @@ var absentUserHash = func() []byte {
 // no longer there loses its password, its sessions and every agent acting for it.
 func (s *Server) seedUsers(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('revokebound users', 0))"); err != nil {
+			return err // servers that start together take turns
+		}
+		// Free every local username first, so that one can go to another account.
+		if _, err := tx.Exec(ctx, "UPDATE users SET username = 'local:' || id WHERE password_hash <> ''"); err != nil {
+			return err
+		}
 		ids := []string{} // not nil: "<> ALL (NULL)" would match no account
 		for _, u := range s.cfg.Users {
 			if _, err := tx.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)
@@ -162,6 +169,9 @@ func (s *Server) checkPassword(ctx context.Context, username, password string) (
 	} else if err != nil {
 		return "", err
 	}
+	if len(hash) == 0 { // no local login: take as long as for an unknown username
+		id, hash = "", absentUserHash
+	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
 		return "", nil
 	}
@@ -191,7 +201,18 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID str
 // for an answer there. Agents that were approved keep their access.
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(s.cookieName()); err == nil {
-		if _, err := s.pool.Exec(r.Context(), "DELETE FROM sessions WHERE token_hash = $1", hashSecret(cookie.Value)); err != nil {
+		err := pgx.BeginFunc(r.Context(), s.pool, func(tx pgx.Tx) error {
+			var userID string
+			err := tx.QueryRow(r.Context(), "DELETE FROM sessions WHERE token_hash = $1 RETURNING user_id", hashSecret(cookie.Value)).Scan(&userID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // already logged out
+			}
+			if err != nil {
+				return err
+			}
+			return s.audit(r.Context(), tx, auditEvent{event: "logout", userID: userID})
+		})
+		if err != nil {
 			s.serverError(w, r, err)
 			return
 		}

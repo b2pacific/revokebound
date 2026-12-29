@@ -50,6 +50,9 @@ type Options struct {
 	KeyEncryptionKey []byte
 	Log              *slog.Logger
 	Now              func() time.Time // defaults to time.Now
+	// KeepUsers leaves the local accounts as they are. Commands set it, so that
+	// only a server that starts can end the access of removed users.
+	KeepUsers bool
 }
 
 // New connects to the database, prepares it, and returns a ready server.
@@ -69,7 +72,7 @@ func New(ctx context.Context, opts Options) (*Server, error) {
 	if e := opts.Config.ExternalLogin; e != nil {
 		s.external = &externalLogin{cfg: *e, redirect: opts.Config.Issuer + externalCallbackPath, client: &http.Client{Timeout: externalTimeout}}
 	}
-	if s.keys, err = newKeyring(ctx, pool, opts.KeyEncryptionKey, s.now); err == nil {
+	if s.keys, err = newKeyring(ctx, pool, opts.KeyEncryptionKey, s.now); err == nil && !opts.KeepUsers {
 		err = s.seedUsers(ctx)
 	}
 	if err != nil {

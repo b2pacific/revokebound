@@ -13,6 +13,7 @@ const activityPath = "/activity"
 // eventText says in plain words what each audit event means.
 var eventText = map[string]string{
 	"login.succeeded":     "You logged in",
+	"logout":              "You logged out",
 	"consent.approved":    "You approved an agent",
 	"consent.denied":      "You refused an agent",
 	"token.issued":        "Access was issued or renewed",
