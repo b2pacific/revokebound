@@ -89,8 +89,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	for _, name := range req.scopes {
 		view.Scopes = append(view.Scopes, req.resource.scope(name))
 	}
-	for _, id := range client.DelegatesTo {
-		if to := s.cfg.client(id); len(to.Allowed[req.resource.ID]) > 0 {
+	for _, to := range s.reachable([]*Client{client}, req.resource.ID, req.scopes) {
+		if !slices.Contains(view.Delegates, to.Name) {
 			view.Delegates = append(view.Delegates, to.Name)
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,7 +45,26 @@ const commitGrace = 5 * time.Second
 const lockSpace = 0x7265766f
 
 // Fence guards the writes to one database.
-type Fence struct{ Pool *pgxpool.Pool }
+type Fence struct {
+	Pool *pgxpool.Pool
+
+	once       sync.Once
+	reserved   *pgxpool.Pool
+	reserveErr error
+}
+
+// reserve returns connections that only Close uses. The writes that Close must
+// stop can hold every connection in Pool, and waiting there would let them finish
+// first. One connection stays open, so that a revocation need not wait for a new
+// one. They last as long as the process, so use one Fence per database.
+func (f *Fence) reserve() (*pgxpool.Pool, error) {
+	f.once.Do(func() {
+		cfg := f.Pool.Config()
+		cfg.MinConns, cfg.MinIdleConns, cfg.MaxConns = 1, 0, 2
+		f.reserved, f.reserveErr = pgxpool.NewWithConfig(context.Background(), cfg)
+	})
+	return f.reserved, f.reserveErr
+}
 
 // Write runs fn in a transaction and commits only if the authority still
 // holds at that moment. All changes a call makes must go through one Write.
@@ -58,6 +78,9 @@ type Fence struct{ Pool *pgxpool.Pool }
 func (f *Fence) Write(ctx context.Context, a *resource.Authority, fn func(pgx.Tx) error) error {
 	if a == nil || len(a.Lineage) == 0 {
 		return ErrRevoked
+	}
+	if _, err := f.reserve(); err != nil { // open it before it is needed
+		return err
 	}
 	work, cancel := context.WithDeadline(ctx, a.Deadline)
 	defer cancel()
@@ -130,7 +153,11 @@ func check(ctx context.Context, tx pgx.Tx, lineage []string) error {
 // Close records a revocation. When it returns nil, every change under the
 // grant has either committed already or never will. It is safe to repeat.
 func (f *Fence) Close(ctx context.Context, e revocation.Event) error {
-	return pgx.BeginFunc(ctx, f.Pool, func(tx pgx.Tx) error {
+	pool, err := f.reserve()
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($2, hashtext($1))", e.Grant, lockSpace); err != nil {
 			return err
 		}

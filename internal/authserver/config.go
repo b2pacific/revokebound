@@ -20,7 +20,9 @@ type Config struct {
 	Issuer    string     `json:"issuer"`
 	Resources []Resource `json:"resources"`
 	Clients   []Client   `json:"clients"`
-	Users     []User     `json:"users"` // local login accounts
+	// Users are the local login accounts. Removing one ends its access when the
+	// server next starts.
+	Users []User `json:"users"`
 	// UnregisteredScopes is the most that agents without registration may get,
 	// by resource ID. Empty means that such agents are refused.
 	UnregisteredScopes map[string][]string `json:"unregistered_scopes,omitempty"`

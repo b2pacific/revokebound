@@ -25,15 +25,52 @@ var absentUserHash = func() []byte {
 	return h
 }()
 
+// seedUsers makes the local accounts match the configuration. An account that is
+// no longer there loses its password, its sessions and every agent acting for it.
 func (s *Server) seedUsers(ctx context.Context) error {
-	for _, u := range s.cfg.Users {
-		if _, err := s.pool.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)
-			ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash`,
-			u.ID, u.Username, u.PasswordHash); err != nil {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		ids := []string{} // not nil: "<> ALL (NULL)" would match no account
+		for _, u := range s.cfg.Users {
+			if _, err := tx.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)
+				ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash`,
+				u.ID, u.Username, u.PasswordHash); err != nil {
+				return err
+			}
+			ids = append(ids, u.ID)
+		}
+		// Users who log in elsewhere have no password, so they are left alone.
+		rows, err := tx.Query(ctx, "UPDATE users SET password_hash = '' WHERE password_hash <> '' AND id <> ALL ($1) RETURNING id", ids)
+		if err != nil {
 			return err
 		}
-	}
-	return nil
+		removed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(removed) == 0 {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = ANY ($1)", removed); err != nil {
+			return err
+		}
+		// Ending the grants that came from the user ends all below them.
+		rows, err = tx.Query(ctx, "SELECT "+grantColumns+` FROM grants g
+			WHERE g.user_id = ANY ($1) AND g.expires_at > $2 AND cardinality(g.lineage) = 1`, removed, s.now())
+		if err != nil {
+			return err
+		}
+		grants, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*grant, error) {
+			var g grant
+			err := row.Scan(g.fields()...)
+			return &g, err
+		})
+		if err != nil {
+			return err
+		}
+		for _, g := range grants {
+			if err := s.revoke(ctx, tx, g, "the user was removed"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +185,18 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID str
 		HttpOnly: true, Secure: s.https(), SameSite: http.SameSiteLaxMode,
 	})
 	return nil
+}
+
+// logout ends the browser's session, and with it every request that still waits
+// for an answer there. Agents that were approved keep their access.
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(s.cookieName()); err == nil {
+		if _, err := s.pool.Exec(r.Context(), "DELETE FROM sessions WHERE token_hash = $1", hashSecret(cookie.Value)); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
+	http.Redirect(w, r, "/login?"+url.Values{"next": {grantsPath}}.Encode(), http.StatusSeeOther)
 }
 
 func (s *Server) https() bool {

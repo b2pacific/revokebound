@@ -17,4 +17,6 @@ h2 { font-size: 1.1rem; margin: 0; }
 .wide body { max-width: 60rem; }
 table { border-collapse: collapse; width: 100%; font-size: .9rem; }
 th, td { text-align: left; vertical-align: top; padding: .4rem .75rem .4rem 0; border-bottom: 1px solid #8884; }
+a, .link { color: LinkText; }
+.link { padding: 0; border: 0; background: none; text-decoration: underline; cursor: pointer; }
 .button { display: inline-block; padding: .5rem 1.25rem; border: 1px solid #8888; border-radius: .25rem; }

@@ -59,6 +59,32 @@ func (h *harness) revokeAs(client, raw string) (int, string) {
 	return resp.StatusCode, body
 }
 
+// The server's clock is rarely in the user's time zone, so times need a label.
+func TestGrantsPageSaysWhichTimeZone(t *testing.T) {
+	h := newHarness(t)
+	sink := h.newEventSink()
+	b := h.browser()
+	b.login("alice")
+	tok := h.requestToken(h.codeForm("assistant", h.approve("notes:read")))
+	clock := func(d time.Duration, layout string) string { return h.now.Add(d).UTC().Format(layout) + " UTC" }
+	shows := func(want string) {
+		t.Helper()
+		if _, body := b.get(grantsPath); !strings.Contains(body, want) {
+			t.Errorf("the page does not show %q: %s", want, body)
+		}
+	}
+	shows("Ends by itself at " + clock(grantTTL, "15:04"))
+	sink.status.Store(http.StatusServiceUnavailable)
+	h.revokeAs("assistant", tok.AccessToken)
+	shows("until " + clock(revocation.CallLimit, "15:04:05"))
+	sink.status.Store(http.StatusAccepted)
+	h.now = h.now.Add(time.Minute)
+	if err := h.Deliver(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	shows("confirmed at " + clock(0, "15:04:05"))
+}
+
 func TestAgentCanGiveUpItsGrant(t *testing.T) {
 	for _, kind := range []string{"access", "refresh"} {
 		t.Run(kind, func(t *testing.T) {

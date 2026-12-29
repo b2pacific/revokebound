@@ -111,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.metadata)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.form(s.login))
+	mux.HandleFunc("POST /logout", s.logout)
 	if s.external != nil {
 		mux.HandleFunc("GET "+externalLoginPath, s.externalStart)
 		mux.HandleFunc("GET "+externalCallbackPath, s.externalCallback)

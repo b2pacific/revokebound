@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -240,9 +241,24 @@ func TestConsentNamesTheAgentsThatMayReceiveAuthority(t *testing.T) {
 	h := newHarness(t)
 	b := h.browser()
 	b.login("alice")
-	_, body := b.get("/authorize?" + authParams().Encode())
-	if !strings.Contains(body, "Research Helper") {
-		t.Error("the consent page does not mention the sub-agent")
+	page := func(scope string) string {
+		params := authParams()
+		params.Set("scope", scope)
+		_, body := b.get("/authorize?" + params.Encode())
+		return body
+	}
+	// The chain is assistant, researcher, d1, d2, d3, and only four may be in it.
+	// Neither d1 nor those after it may write.
+	for scope, want := range map[string][]string{
+		"notes:read":  {"Research Helper", "D1", "D2"},
+		"notes:write": {"Research Helper"},
+	} {
+		body := page(scope)
+		for _, name := range []string{"Research Helper", "D1", "D2", "D3"} {
+			if got := strings.Contains(body, "<strong>"+name+"</strong>"); got != slices.Contains(want, name) {
+				t.Errorf("%s: page names %s = %v", scope, name, got)
+			}
+		}
 	}
 }
 

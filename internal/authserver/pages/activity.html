@@ -5,7 +5,8 @@
 <title>Activity</title>
 <link rel="stylesheet" href="/style.css">
 <h1>What was done in your name</h1>
-<p><strong>{{.Username}}</strong>, these are your latest events, newest first.
+{{template "account.html" .Username}}
+<p>These are your latest events, newest first.
 <a href="/grants">See or revoke agents</a></p>
 <table>
 <thead><tr><th>Time (UTC)</th><th>What happened</th><th>Agent</th><th>Tool</th><th>Detail</th></tr></thead>

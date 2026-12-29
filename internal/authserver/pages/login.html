@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log in</title>
 <link rel="stylesheet" href="/style.css">
-<h1>Log in to review a request</h1>
+<h1>Log in</h1>
 {{if .Failed}}<p class="error" role="alert">That username and password do not match.</p>{{end}}
 {{if .External}}<p><a class="button" href="/login/external?next={{.Next}}">Continue with {{.External}}</a></p>{{end}}
 {{if .Local}}<form method="post" action="/login">

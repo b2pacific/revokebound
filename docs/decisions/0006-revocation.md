@@ -40,5 +40,6 @@ and the `revokebound_lineage` introspection member are our own.
 arXiv 2607.10487. This project's part is a small, tested implementation joined to
 OAuth and MCP.
 
-**Cost.** Two extra statements per write. The MCP server must keep its changes in
-one PostgreSQL transaction. Tools with outside effects are not covered.
+**Cost.** Two extra statements per write, and two connections reserved for
+revocations, because the writes they stop can hold all the others. The MCP server
+must keep its changes in one PostgreSQL transaction. Tools with outside effects are not covered.

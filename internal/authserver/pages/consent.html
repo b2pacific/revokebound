@@ -8,7 +8,8 @@
 {{if .Client.Unregistered}}<p class="error" role="alert">This agent is not registered here. It calls itself
 "{{.Client.Name}}", and only <strong>{{.Client.Host}}</strong> vouches for that. Approve only if you were just
 using something from that site.</p>{{end}}
-<p>You are logged in as <strong>{{.Username}}</strong>. If you approve, this agent can do the
+{{template "account.html" .Username}}
+<p>If you approve, this agent can do the
 following in <strong>{{.Resource.Name}}</strong> for the next {{.Minutes}} minutes:</p>
 <form method="post" action="/consent">
   <input type="hidden" name="request" value="{{.RequestID}}">
@@ -19,7 +20,7 @@ following in <strong>{{.Resource.Name}}</strong> for the next {{.Minutes}} minut
       {{.Description}}{{if .Writes}} <span class="changes">(makes changes)</span>{{end}}</label>
     {{end}}
   </fieldset>
-  {{if .Delegates}}<p>It may pass some or all of this on to:
+  {{if .Delegates}}<p>Some or all of this may be passed on to:
   {{range $i, $name := .Delegates}}{{if $i}}, {{end}}<strong>{{$name}}</strong>{{end}}.</p>{{end}}
   <p class="note">The agent chooses when to use these permissions, without asking again. An agent can be
   tricked by text it reads, so give only what this task needs.</p>
