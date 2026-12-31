@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -27,8 +28,9 @@ const (
 	sessionTTL     = 8 * time.Hour
 	maxFormBytes   = 32 << 10
 
-	maxLoginAttempts = 10 // per username and window
+	maxLoginAttempts = 10 // per window, for each username and each known browser
 	loginWindow      = 15 * time.Minute
+	knownBrowserTTL  = 90 * 24 * time.Hour
 )
 
 // Server is the authorization server.
@@ -168,6 +170,7 @@ func (s *Server) Purge(ctx context.Context) error {
 		"DELETE FROM external_logins WHERE expires_at < $1",
 		"DELETE FROM login_attempts WHERE window_ends < $1",
 		"DELETE FROM sessions WHERE expires_at < $1",
+		"DELETE FROM known_browsers WHERE expires_at < $1",
 		"DELETE FROM refresh_tokens r USING grants g WHERE g.id = r.grant_id AND g.expires_at < $1",
 		`DELETE FROM revocation_events WHERE revoked_at < $1::timestamptz - interval '1 day'`,
 		// Used codes are kept while their grant lives, so that reuse is detected.
@@ -225,6 +228,17 @@ func (e *oauthError) Error() string { return e.Code + ": " + e.Description }
 
 func badRequest(code, description string) *oauthError {
 	return &oauthError{Status: http.StatusBadRequest, Code: code, Description: description}
+}
+
+// oauthFailure answers with an OAuth error. Any other error is our own fault, so
+// it is logged and the client learns no details.
+func (s *Server) oauthFailure(w http.ResponseWriter, r *http.Request, msg string, err error) {
+	var oerr *oauthError
+	if !errors.As(err, &oerr) {
+		s.log.ErrorContext(r.Context(), msg, "error", err)
+		oerr = &oauthError{Status: http.StatusInternalServerError, Code: "server_error"}
+	}
+	writeJSON(w, oerr.Status, oerr)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

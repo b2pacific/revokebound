@@ -120,6 +120,31 @@ func TestAgentCanGiveUpItsGrant(t *testing.T) {
 	}
 }
 
+// Otherwise an MCP server that does not answer delays the revocations of others.
+func TestRevocationSendsOnlyItsOwnEvent(t *testing.T) {
+	h := newHarness(t)
+	sink := h.newEventSink()
+	revoked := func() string {
+		t.Helper()
+		tok := h.requestToken(h.codeForm("assistant", h.approve("notes:read")))
+		h.revokeAs("assistant", tok.AccessToken)
+		return sink.next(t).Grant
+	}
+	sink.status.Store(http.StatusServiceUnavailable)
+	waiting := revoked()
+	sink.status.Store(http.StatusAccepted)
+	h.now = h.now.Add(time.Minute) // the first event is due again
+	if revoked() == waiting || len(sink.events) != 0 {
+		t.Error("a revocation sent the event of another one")
+	}
+	if err := h.Deliver(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.next(t).Grant; got != waiting {
+		t.Errorf("the regular run sent %s, want %s", got, waiting)
+	}
+}
+
 func TestUndeliveredRevocationIsRetriedUntilConfirmed(t *testing.T) {
 	h := newHarness(t)
 	sink := h.newEventSink()

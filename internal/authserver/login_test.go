@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestLogin(t *testing.T) {
@@ -153,6 +155,31 @@ func TestRemovedUserTakesAsLongAsAnUnknownOne(t *testing.T) {
 	}
 }
 
+func TestLoginTimeDoesNotDependOnTheHash(t *testing.T) {
+	h := newHarness(t) // its passwords have the lowest cost
+	hash, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.DefaultCost+2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, bob := h.cfg.Users[0], h.cfg.Users[1]
+	bob.PasswordHash = string(hash)
+	h.restart([]User{alice, bob}, false)
+	try := func(username string) time.Duration {
+		t.Helper()
+		start := time.Now()
+		if id, err := h.checkPassword(t.Context(), username, "wrong"); id != "" || err != nil {
+			t.Errorf("%s: id %q, %v", username, id, err)
+		}
+		return time.Since(start)
+	}
+	slowest := min(try("bob"), try("bob"))
+	for _, username := range []string{"alice", "nobody"} {
+		if d := try(username); d < slowest/2 {
+			t.Errorf("%s takes %v, but bob takes %v", username, d, slowest)
+		}
+	}
+}
+
 func TestRemovedUserLosesAccess(t *testing.T) {
 	h := newHarness(t)
 	restart := func(users []User) { t.Helper(); h.restart(users, false) }
@@ -230,5 +257,39 @@ func TestPasswordGuessingIsLimited(t *testing.T) {
 	h.now = h.now.Add(loginWindow)
 	if s := try("alice", testPassword); s != http.StatusSeeOther {
 		t.Errorf("status %d after the window", s)
+	}
+}
+
+func TestStrangerCannotLockAKnownBrowserOut(t *testing.T) {
+	h := newHarness(t)
+	try := func(b *browser, password string) int {
+		resp, _ := b.post("/login", url.Values{"username": {"alice"}, "password": {password}, "next": {grantsPath}})
+		return resp.StatusCode
+	}
+	guess := func(b *browser) {
+		for range maxLoginAttempts {
+			try(b, "guess")
+		}
+	}
+	mine, bobs := h.browser(), h.browser()
+	mine.login("alice")
+	bobs.login("bob")
+	guess(h.browser())
+	for name, b := range map[string]*browser{"a new browser": h.browser(), "a browser known for bob": bobs} {
+		if s := try(b, testPassword); s != http.StatusTooManyRequests {
+			t.Errorf("%s: status %d, want the limit", name, s)
+		}
+	}
+	if s := try(mine, testPassword); s != http.StatusSeeOther {
+		t.Errorf("alice's own browser: status %d", s)
+	}
+	guess(mine)
+	if s := try(mine, testPassword); s != http.StatusTooManyRequests {
+		t.Errorf("guessing in alice's own browser: status %d, want the limit", s)
+	}
+	h.now = h.now.Add(knownBrowserTTL)
+	guess(h.browser())
+	if s := try(mine, testPassword); s != http.StatusTooManyRequests {
+		t.Errorf("after %v: status %d, want the limit", knownBrowserTTL, s)
 	}
 }

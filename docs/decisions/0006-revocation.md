@@ -28,8 +28,10 @@ seconds at most, counted from before the question was asked. PostgreSQL's
 server's process stalls. That needs PostgreSQL 17.
 
 **Delivery.** The event is queued in the transaction that revokes, sent at once,
-and retried with backoff. The user's page says "confirmed" only after the MCP
-server replied, and otherwise gives the time by which running calls end.
+and retried with backoff. The first attempt sends that event alone, so an MCP
+server that does not answer cannot delay the others. The user's page says
+"confirmed" only after the MCP server replied, and otherwise gives the time by
+which running calls end.
 
 **Not standard.** The event uses the format of RFC 8417 and the push style of RFC
 8935. Its type and subject come from an individual draft

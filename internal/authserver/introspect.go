@@ -26,18 +26,12 @@ type introspection struct {
 // the token itself, the answer reflects revocation.
 func (s *Server) introspect(w http.ResponseWriter, r *http.Request) {
 	res, err := s.authenticateResource(r.Context(), r.PostForm)
-	var oerr *oauthError
-	if errors.As(err, &oerr) {
-		writeJSON(w, oerr.Status, oerr)
-		return
-	}
 	var out introspection
 	if err == nil {
 		out, err = s.tokenState(r.Context(), res, r.PostForm.Get("token"))
 	}
 	if err != nil {
-		s.log.ErrorContext(r.Context(), "introspection failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, &oauthError{Code: "server_error"})
+		s.oauthFailure(w, r, "introspection failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -8,7 +8,9 @@ written by a background job; an external transparency log.
 **Decision.** Events are written in the transaction they describe. A job links
 them into a SHA-256 chain every second. The current checkpoint (position and
 hash) goes to the server's own log each minute, and `authserver verify-audit`
-checks the chain, optionally against an earlier checkpoint.
+checks the chain, optionally against an earlier checkpoint. The job looks at the
+newest events only. Once an hour it looks at all of them, for events that a very
+slow transaction left behind.
 
 **Why.** Chaining inside each transaction would make every token request wait for
 one lock. The job avoids that, at the price of about one second in which a new

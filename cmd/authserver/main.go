@@ -67,6 +67,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	go service.Every(ctx, log, time.Minute, "purge", s.Purge)
 	go service.Every(ctx, log, time.Second, "seal audit log", s.SealAudit)
+	go service.Every(ctx, log, time.Hour, "seal late audit events", s.SealLateAudit)
 	go service.Every(ctx, log, time.Minute, "log audit checkpoint", s.LogCheckpoint)
 	go service.Every(ctx, log, 10*time.Second, "maintain keys", s.MaintainKeys)
 	go service.Every(ctx, log, 500*time.Millisecond, "deliver revocations", s.Deliver)

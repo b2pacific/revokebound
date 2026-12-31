@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/b2pacific/revokebound/audit"
 )
@@ -22,16 +23,11 @@ func (s *Server) receiveEvents(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = s.storeEvents(r.Context(), res, r.PostForm.Get("events"))
 	}
-	var oerr *oauthError
-	switch {
-	case errors.As(err, &oerr):
-		writeJSON(w, oerr.Status, oerr)
-	case err != nil:
-		s.log.ErrorContext(r.Context(), "cannot store audit events", "error", err)
-		writeJSON(w, http.StatusInternalServerError, &oauthError{Code: "server_error"})
-	default:
-		w.WriteHeader(http.StatusOK)
+	if err != nil {
+		s.oauthFailure(w, r, "cannot store audit events", err)
+		return
 	}
+	w.WriteHeader(http.StatusOK)
 }
 
 func (s *Server) storeEvents(ctx context.Context, res *Resource, raw string) error {
@@ -41,13 +37,14 @@ func (s *Server) storeEvents(ctx context.Context, res *Resource, raw string) err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, e := range events {
-			if !validEvent(e) {
+			var id pgtype.UUID
+			if !validEvent(e) || id.Scan(e.Grant) != nil {
 				// Refusing the batch would block the sender's queue forever.
 				s.log.WarnContext(ctx, "dropped a malformed audit event", "source", res.ID)
 				continue
 			}
 			var g grant
-			err := tx.QueryRow(ctx, "SELECT "+grantColumns+" FROM grants g WHERE g.id::text = $1 AND g.resource = $2", e.Grant, res.ID).Scan(g.fields()...)
+			err := tx.QueryRow(ctx, "SELECT "+grantColumns+" FROM grants g WHERE g.id = $1 AND g.resource = $2", id, res.ID).Scan(g.fields()...)
 			if errors.Is(err, pgx.ErrNoRows) {
 				s.log.WarnContext(ctx, "dropped an audit event about a grant for another resource", "source", res.ID)
 				continue

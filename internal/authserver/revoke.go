@@ -30,7 +30,7 @@ const (
 
 // revoke ends a grant and everything delegated from it. The change to one row
 // is enough, because every check looks at the whole lineage. It also queues the
-// event for the MCP server; call deliver after the commit to send it at once.
+// event for the MCP server; call deliverNow after the commit to send it at once.
 func (s *Server) revoke(ctx context.Context, tx pgx.Tx, g *grant, reason string) error {
 	now := s.now()
 	tag, err := tx.Exec(ctx, "UPDATE grants SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", g.id, now)
@@ -47,14 +47,18 @@ func (s *Server) revoke(ctx context.Context, tx pgx.Tx, g *grant, reason string)
 
 // Deliver sends queued revocation events that are due, and reports how many
 // were not acknowledged. Run it regularly for retries.
-func (s *Server) Deliver(ctx context.Context) error {
+func (s *Server) Deliver(ctx context.Context) error { return s.deliver(ctx, nil) }
+
+// deliver sends the due events of one grant, or of all if grantID is nil.
+func (s *Server) deliver(ctx context.Context, grantID *string) error {
 	now := s.now()
 	rows, err := s.pool.Query(ctx, `UPDATE revocation_events SET attempts = attempts + 1, next_attempt = $2
 		WHERE grant_id IN (SELECT grant_id FROM revocation_events
 			WHERE acknowledged_at IS NULL AND next_attempt <= $1 AND revoked_at > $3
+				AND grant_id = COALESCE($5::uuid, grant_id)
 			ORDER BY next_attempt LIMIT $4 FOR UPDATE SKIP LOCKED)
 		RETURNING grant_id::text, resource, revoked_at, attempts`,
-		now, now.Add(deliveryLease), now.Add(-deliverFor), deliverBatch)
+		now, now.Add(deliveryLease), now.Add(-deliverFor), deliverBatch, grantID)
 	if err != nil {
 		return err
 	}
@@ -118,12 +122,14 @@ func (s *Server) send(ctx context.Context, res *Resource, e revocation.Event) er
 	return nil
 }
 
-// deliverNow sends what was just revoked without waiting for the next regular
-// run. Failures are retried there, so they are only logged.
-func (s *Server) deliverNow(ctx context.Context) {
+// deliverNow sends the event of a grant that was just revoked without waiting for
+// the next regular run. It leaves other events alone, because one MCP server that
+// does not answer would delay them all. Failures are retried in the regular run,
+// so they are only logged.
+func (s *Server) deliverNow(ctx context.Context, grantID string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*deliveryTimeout)
 	defer cancel()
-	if err := s.Deliver(ctx); err != nil {
+	if err := s.deliver(ctx, &grantID); err != nil {
 		s.log.WarnContext(ctx, "revocation not confirmed yet", "error", err)
 	}
 }
@@ -131,27 +137,26 @@ func (s *Server) deliverNow(ctx context.Context) {
 // revokeEndpoint lets an agent give up its authority (RFC 7009). Either of its
 // tokens revokes the whole grant, with everything the agent delegated from it.
 func (s *Server) revokeEndpoint(w http.ResponseWriter, r *http.Request) {
+	var grantID string
 	client, err := s.authenticateClient(r.Context(), r.PostForm)
 	if err == nil {
-		err = s.revokeToken(r.Context(), client, r.PostForm)
+		grantID, err = s.revokeToken(r.Context(), client, r.PostForm)
 	}
-	var oerr *oauthError
-	switch {
-	case errors.As(err, &oerr):
-		writeJSON(w, oerr.Status, oerr)
-	case err != nil:
-		s.log.ErrorContext(r.Context(), "revocation failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, &oauthError{Code: "server_error"})
-	default:
-		s.deliverNow(r.Context())
-		w.WriteHeader(http.StatusOK)
+	if err != nil {
+		s.oauthFailure(w, r, "revocation failed", err)
+		return
 	}
+	if grantID != "" {
+		s.deliverNow(r.Context(), grantID)
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) revokeToken(ctx context.Context, client *Client, form url.Values) error {
+// revokeToken returns the grant that it ended, or "" if the token has none.
+func (s *Server) revokeToken(ctx context.Context, client *Client, form url.Values) (string, error) {
 	raw := form.Get("token")
 	if raw == "" {
-		return badRequest("invalid_request", "token is missing")
+		return "", badRequest("invalid_request", "token is missing")
 	}
 	jti := "" // set if this is an access token
 	for resource := range client.Allowed {
@@ -159,11 +164,11 @@ func (s *Server) revokeToken(ctx context.Context, client *Client, form url.Value
 		if err == nil {
 			jti = c.ID
 		} else if !errors.Is(err, token.ErrInvalid) {
-			return err
+			return "", err
 		}
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var g grant
+	var g grant
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, "SELECT "+grantColumns+` FROM grants g WHERE g.client_id = $1 AND g.id IN (
 			SELECT grant_id FROM refresh_tokens WHERE token_hash = $2 UNION SELECT grant_id FROM access_tokens WHERE jti = $3)`,
 			client.ID, hashSecret(raw), jti).Scan(g.fields()...)
@@ -175,4 +180,5 @@ func (s *Server) revokeToken(ctx context.Context, client *Client, form url.Value
 		}
 		return s.revoke(ctx, tx, &g, "given up by the agent")
 	})
+	return g.id, err
 }

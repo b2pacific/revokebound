@@ -30,16 +30,11 @@ type tokenResponse struct {
 // tokenEndpoint issues access tokens.
 func (s *Server) tokenEndpoint(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.issueToken(r)
-	var oerr *oauthError
-	switch {
-	case errors.As(err, &oerr):
-		writeJSON(w, oerr.Status, oerr)
-	case err != nil:
-		s.log.ErrorContext(r.Context(), "token request failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, &oauthError{Code: "server_error"})
-	default:
-		writeJSON(w, http.StatusOK, resp)
+	if err != nil {
+		s.oauthFailure(w, r, "token request failed", err)
+		return
 	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) issueToken(r *http.Request) (*tokenResponse, error) {

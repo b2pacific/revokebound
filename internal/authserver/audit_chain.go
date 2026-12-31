@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,7 @@ import (
 const (
 	auditChainLock = 7_305_120_643
 	sealBatch      = 500
+	sealWindow     = 10_000
 )
 
 // Checkpoint identifies the whole audit log up to one event. Kept somewhere the
@@ -61,28 +63,39 @@ func (c *chainedEvent) hash(previous []byte) ([]byte, error) {
 // SealAudit adds new events to the hash chain. Doing this after the fact, and
 // not in each transaction, keeps token requests from queueing for one lock. An
 // event is unprotected until it is sealed, so run this every second or so.
-func (s *Server) SealAudit(ctx context.Context) error {
+//
+// It skips events that are more than sealWindow IDs older than the newest sealed
+// one, because reading the whole log each time gets slow.
+func (s *Server) SealAudit(ctx context.Context) error { return s.seal(ctx, sealWindow) }
+
+// SealLateAudit also seals older events, which a very slow transaction can leave
+// behind. It reads the whole log, so run it rarely.
+func (s *Server) SealLateAudit(ctx context.Context) error { return s.seal(ctx, math.MaxInt64) }
+
+func (s *Server) seal(ctx context.Context, window int64) error {
 	for {
-		n, err := s.sealBatch(ctx)
+		n, err := s.sealBatch(ctx, window)
 		if err != nil || n < sealBatch {
 			return err
 		}
 	}
 }
 
-func (s *Server) sealBatch(ctx context.Context) (n int, err error) {
+func (s *Server) sealBatch(ctx context.Context, window int64) (n int, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(auditChainLock)); err != nil {
 			return err
 		}
-		var seq int64
+		var seq, newest int64
 		var previous []byte
-		err := tx.QueryRow(ctx, "SELECT seq, hash FROM audit_chain ORDER BY seq DESC LIMIT 1").Scan(&seq, &previous)
+		err := tx.QueryRow(ctx, "SELECT seq, hash, (SELECT max(event_id) FROM audit_chain) FROM audit_chain ORDER BY seq DESC LIMIT 1").
+			Scan(&seq, &previous, &newest)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT e.id, `+chainedColumns+` FROM audit_events e
-			WHERE NOT EXISTS (SELECT 1 FROM audit_chain c WHERE c.event_id = e.id) ORDER BY e.id LIMIT $1`, sealBatch)
+			WHERE e.id > $2 AND NOT EXISTS (SELECT 1 FROM audit_chain c WHERE c.event_id = e.id AND c.event_id > $2)
+			ORDER BY e.id LIMIT $1`, sealBatch, newest-window)
 		if err != nil {
 			return err
 		}
