@@ -157,6 +157,7 @@ func TestClientDocumentRefusals(t *testing.T) {
 		"private key":              func(d map[string]any) { d["jwks"] = private },
 		"remote keys":              func(d map[string]any) { d["jwks_uri"] = "https://example.com/jwks" },
 		"redirect to another site": func(d map[string]any) { d["redirect_uris"] = []string{"https://bank.example/callback"} },
+		"no redirect":              func(d map[string]any) { delete(d, "redirect_uris") },
 		"script redirect":          func(d map[string]any) { d["redirect_uris"] = []string{"javascript:alert(1)"} },
 		"name that hides text":     func(d map[string]any) { d["client_name"] = "Bank\u202egnp.exe" },
 		"long name":                func(d map[string]any) { d["client_name"] = strings.Repeat("x", maxClientName+1) },

@@ -29,7 +29,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Confused deputy | Exact audience match; tools take the user from the token | Bugs inside a tool |
 | Scope escalation | Limited by the client's ceiling, then by the user's choice; checked per tool | Scopes defined too broadly |
 | Consent phishing | Registered agents, exact redirect addresses, wording that is ours, session-bound requests | A user who approves without reading |
-| Self-published agent posing as another | Off by default; the host name and a warning are shown; redirects stay on its own origin | Look-alike domains |
+| Self-published agent posing as another | Off by default; the host name and a warning are shown; redirects stay on its own host and subdomains | Look-alike domains |
 | Program on the user's computer posing as an agent without a key | Off by default; the consent page warns | A user who approves without reading |
 | Server tricked into calling internal addresses | Public addresses only, checked at connection time; no redirects | |
 | Clickjacking, cross-site requests | No framing, cross-origin posts refused | |
@@ -40,7 +40,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Agent delegating too widely | Only to agents on its list; consent names everyone who can be reached; never more than it holds | The agent chooses among them without asking again |
 | Late revocation | Every call asks the authorization server; no answer means no access | See "What revocation guarantees" |
 | Audit tampering | Append-only triggers, hash chain, checkpoints in the server log | Whoever controls the database can rewrite everything after the last checkpoint kept elsewhere |
-| Password guessing | bcrypt, 10 attempts per username in 15 minutes, counted apart for a browser the user logged in with in the last 90 days | A stranger can lock a user out of any other browser for 15 minutes; one guess against many usernames is not limited |
+| Password guessing | bcrypt, 10 attempts per username in 15 minutes, counted apart for a browser the user logged in with in the last 90 days. Also 50 failures per address (IPv6: per /64), for other browsers | A stranger can lock a user out of any other browser for 15 minutes, and so can someone on the same network; guesses spread over many addresses. Behind a proxy, the limit by address needs `trusted_proxies` |
 
 ## What revocation guarantees
 

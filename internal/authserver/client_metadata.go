@@ -225,24 +225,27 @@ func parseClientDocument(id string, body []byte) (*Client, error) {
 		strings.ContainsFunc(doc.Name, func(r rune) bool { return !unicode.IsPrint(r) }):
 		return refuse("client_name is missing, too long or not printable")
 	}
-	for _, uri := range doc.RedirectURIs {
-		if !ownRedirect(id, uri) {
-			return refuse("redirect URIs must be on the client's own origin or a loopback address")
-		}
+	// Some clients also list an address of a partner. That one will not work, but
+	// it is no reason to refuse the others.
+	redirects := slices.DeleteFunc(doc.RedirectURIs, func(uri string) bool { return !ownRedirect(id, uri) })
+	if len(redirects) == 0 {
+		return refuse("no redirect URI is on the client's own site or a loopback address")
 	}
-	return &Client{ID: id, Name: doc.Name, RedirectURIs: doc.RedirectURIs, Keys: *doc.Keys,
+	return &Client{ID: id, Name: doc.Name, RedirectURIs: redirects, Keys: *doc.Keys,
 		Unregistered: true, Public: !withKey}, nil
 }
 
 // ownRedirect stops a client from sending a user, and a code, to a site that
-// belongs to somebody else.
+// belongs to somebody else. A subdomain of the client's host is its own, because
+// only the owner of a domain can create one.
 func ownRedirect(id, uri string) bool {
 	if checkURL(uri) != nil {
 		return false
 	}
 	c, err1 := url.Parse(id)
 	r, err2 := url.Parse(uri)
-	return err1 == nil && err2 == nil && (r.Scheme == c.Scheme && r.Host == c.Host || r.Scheme == "http" && isLoopback(r.Hostname()))
+	return err1 == nil && err2 == nil && (r.Scheme == "http" && isLoopback(r.Hostname()) ||
+		r.Scheme == c.Scheme && r.Port() == c.Port() && (r.Hostname() == c.Hostname() || strings.HasSuffix(r.Hostname(), "."+c.Hostname())))
 }
 
 // mayRedirect reports whether a redirect URI is one the client registered. A
