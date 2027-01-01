@@ -34,5 +34,6 @@ response says which.
   is revoked. Each call is still checked, so revocation is as fast as before.
 - If the response to a refresh is lost, the agent's next attempt looks like theft,
   and the user has to approve it again.
-- Agents with a custom scheme such as `cursor://` as redirect address are refused.
+- Redirect addresses with a custom scheme, such as `cursor://`, are not accepted,
+  because any program can claim a scheme. Cursor documents loopback addresses now.
 - Dynamic Client Registration is not supported. MCP has deprecated it.

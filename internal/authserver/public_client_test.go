@@ -278,3 +278,63 @@ func TestRefreshWaitsForAnotherUseOfTheSameToken(t *testing.T) {
 		t.Errorf("the second use: %+v", got)
 	}
 }
+
+// These are the documents the clients published on 2027-01-01, without members
+// that we do not read.
+func TestDocumentsOfRealClientsWork(t *testing.T) {
+	for id, tt := range map[string]struct {
+		doc           string
+		works, doesNt []string
+	}{
+		"https://cursor.com/oauth/mcp-client.json": {`{"client_id":"https://cursor.com/oauth/mcp-client.json","client_name":"Cursor",
+			"redirect_uris":["https://www.cursor.com/agents/mcp/oauth/callback","https://www.cursor.com/bot/mcp/oauth/callback",
+				"https://grok.com/connectors-oauth-exchange-code/","http://localhost:8787/callback","http://127.0.0.1:8787/callback"],
+			"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}`,
+			[]string{"http://localhost:8787/callback", "http://127.0.0.1:8787/callback", "https://www.cursor.com/agents/mcp/oauth/callback"},
+			[]string{"https://grok.com/connectors-oauth-exchange-code/", "cursor://anysphere.cursor-mcp/oauth/callback"}},
+		"https://claude.ai/oauth/claude-code-client-metadata": {`{"client_id":"https://claude.ai/oauth/claude-code-client-metadata","client_name":"Claude Code",
+			"redirect_uris":["http://localhost/callback","http://127.0.0.1/callback"],"grant_types":["authorization_code","refresh_token"],
+			"response_types":["code"],"token_endpoint_auth_method":"none"}`,
+			[]string{"http://localhost:50123/callback"}, []string{"https://claude.ai/callback"}},
+		"https://vscode.dev/oauth/client-metadata.json": {`{"client_id":"https://vscode.dev/oauth/client-metadata.json","client_name":"Visual Studio Code",
+			"redirect_uris":["http://127.0.0.1:33418/","https://vscode.dev/redirect"],"response_types":["code"],"token_endpoint_auth_method":"none",
+			"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:device_code"]}`,
+			[]string{"http://127.0.0.1:33418/", "https://vscode.dev/redirect"}, []string{"http://localhost:33418/"}},
+		"https://zed.dev/oauth/client-metadata.json": {`{"client_id":"https://zed.dev/oauth/client-metadata.json","client_name":"Zed",
+			"redirect_uris":["http://127.0.0.1/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],
+			"token_endpoint_auth_method":"none"}`,
+			[]string{"http://127.0.0.1:50123/callback"}, nil},
+	} {
+		c, err := parseClientDocument(id, []byte(tt.doc))
+		if err != nil || !c.Public {
+			t.Errorf("%s: %+v, %v", id, c, err)
+			continue
+		}
+		for _, uri := range tt.works {
+			if !c.mayRedirect(uri) {
+				t.Errorf("%s may not redirect to %s", c.Name, uri)
+			}
+		}
+		for _, uri := range tt.doesNt {
+			if c.mayRedirect(uri) {
+				t.Errorf("%s may redirect to %s", c.Name, uri)
+			}
+		}
+	}
+}
+
+func TestRedirectsStayOnTheClientsSite(t *testing.T) {
+	for uri, want := range map[string]bool{
+		"https://example.com/cb": true, "https://www.example.com/cb": true, "https://a.b.example.com/cb": true, "http://localhost:1/cb": true,
+		"https://evilexample.com/cb": false, "https://example.com.evil.example/cb": false, "https://com/cb": false,
+		"https://www.example.com:8443/cb": false, "http://www.example.com/cb": false, "https://u@www.example.com/cb": false, "app://example.com/cb": false,
+	} {
+		if got := ownRedirect("https://example.com/agent.json", uri); got != want {
+			t.Errorf("ownRedirect(%q) = %t", uri, got)
+		}
+	}
+	// It does not work the other way round: www.example.com does not own example.com.
+	if ownRedirect("https://www.example.com/agent.json", "https://example.com/cb") {
+		t.Error("a subdomain may redirect to its parent")
+	}
+}

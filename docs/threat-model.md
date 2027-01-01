@@ -29,7 +29,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Confused deputy | Exact audience match; tools take the user from the token | Bugs inside a tool |
 | Scope escalation | Limited by the client's ceiling, then by the user's choice; checked per tool | Scopes defined too broadly |
 | Consent phishing | Registered agents, exact redirect addresses, wording that is ours, session-bound requests | A user who approves without reading |
-| Self-published agent posing as another | Off by default; the host name and a warning are shown; redirects stay on its own origin | Look-alike domains |
+| Self-published agent posing as another | Off by default; the host name and a warning are shown; redirects stay on its own host and subdomains | Look-alike domains |
 | Program on the user's computer posing as an agent without a key | Off by default; the consent page warns | A user who approves without reading |
 | Server tricked into calling internal addresses | Public addresses only, checked at connection time; no redirects | |
 | Clickjacking, cross-site requests | No framing, cross-origin posts refused | |
