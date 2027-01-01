@@ -293,3 +293,37 @@ func TestStrangerCannotLockAKnownBrowserOut(t *testing.T) {
 		t.Errorf("after %v: status %d, want the limit", knownBrowserTTL, s)
 	}
 }
+
+func TestNewPasswordEndsSessions(t *testing.T) {
+	h := newHarness(t)
+	alices, bobs := h.browser(), h.browser()
+	alices.login("alice")
+	bobs.login("bob")
+	tok := h.requestToken(h.codeForm("assistant", h.approve("notes:read")))
+	alice, bob := h.cfg.Users[0], h.cfg.Users[1]
+
+	h.restart([]User{alice, bob}, false)
+	if !alices.loggedIn() {
+		t.Error("a restart without a change ended the session")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("another"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice.PasswordHash = string(hash)
+	h.restart([]User{alice, bob}, true)
+	if !alices.loggedIn() {
+		t.Error("a command ended the session")
+	}
+	h.restart([]User{alice, bob}, false)
+	if alices.loggedIn() {
+		t.Error("the session outlived the password")
+	}
+	if !bobs.loggedIn() {
+		t.Error("another user's session ended")
+	}
+	// Agents were approved one by one, and the user can revoke them.
+	if got, _, _ := h.introspectAs(notes, tok.AccessToken); !got.Active {
+		t.Error("an approved agent lost its access")
+	}
+}
