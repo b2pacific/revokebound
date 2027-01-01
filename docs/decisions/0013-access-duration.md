@@ -23,5 +23,6 @@ Access tokens still last 5 minutes, and every call is still checked.
 - Lowering the limit does not shorten what users already approved.
 - With an external login, disabling a user there does not end their agents' access
   here. Keep the limit low if that matters.
-- An agent that asks again gets new access next to the old one, which stays until it
-  ends or is revoked.
+- An agent that logs in again gets new access next to the old one. All copies of a
+  client share one ID, so we cannot tell a second login from a second computer. The
+  consent page therefore offers to end the old access, and leaves that to the user.

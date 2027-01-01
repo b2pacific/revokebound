@@ -87,6 +87,12 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	view := consentView{RequestID: requestID, Username: ses.username, Client: client, Resource: req.resource,
 		RedirectHost: target.Host, Durations: s.cfg.durationViews(),
 		Unproven: client.Public && isLoopback(target.Hostname())}
+	if err := s.pool.QueryRow(r.Context(), `SELECT count(*) FROM grants g
+		WHERE cardinality(g.lineage) = 1 AND g.revoked_at IS NULL AND g.expires_at > $1 AND `+activeFor,
+		s.now(), ses.userID, client.ID, req.resource.ID).Scan(&view.Earlier); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	for _, name := range req.scopes {
 		view.Scopes = append(view.Scopes, req.resource.scope(name))
 	}
@@ -167,7 +173,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 	}
 	d := decision{session: ses, requestID: r.PostForm.Get("request"),
 		approve: r.PostForm.Get("decision") == "approve", scopes: r.PostForm["scope"],
-		minutes: r.PostForm.Get("minutes")}
+		minutes: r.PostForm.Get("minutes"), replace: r.PostForm.Has("replace")}
 	redirectURI, params, err := s.decide(r.Context(), d)
 	if errors.Is(err, errBadDecision) {
 		s.errorPage(w, r, http.StatusBadRequest, "This request has expired or was already answered. Start again from the agent.")
@@ -186,6 +192,7 @@ type decision struct {
 	approve   bool
 	scopes    []string // what the user left ticked
 	minutes   string   // how long the agent may act; empty means the usual time
+	replace   bool     // end what this agent may already do at this resource
 }
 
 var errBadDecision = errors.New("no such pending request, or a choice that was not offered")
@@ -225,6 +232,12 @@ func (s *Server) decide(ctx context.Context, d decision) (redirectURI string, pa
 		g := &grant{userID: d.session.userID, clientID: clientID, resource: resource, scopes: granted, expiresAt: s.now().Add(duration)}
 		if err := lockGrantsOf(ctx, tx, g.userID); err != nil {
 			return err
+		}
+		if d.replace {
+			// The next regular run tells the MCP server. New calls stop right away.
+			if _, err := s.revokeWhere(ctx, tx, "replaced by a new approval", activeFor, g.userID, clientID, resource); err != nil {
+				return err
+			}
 		}
 		if err := s.createGrant(ctx, tx, g, nil); err != nil {
 			return err

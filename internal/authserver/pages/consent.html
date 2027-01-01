@@ -27,6 +27,10 @@ following in <strong>{{.Resource.Name}}</strong>:</p>
       {{range .Durations}}<option value="{{.Minutes}}"{{if .Usual}} selected{{end}}>{{.Text}}</option>
       {{end}}</select></label>
   <p class="note">After that, it has to ask you again. You can <a href="/grants" target="_blank">revoke it</a> at any time.</p>
+  {{if .Earlier}}<label><input type="checkbox" name="replace" value="1">
+    End the access this agent already has here{{if gt .Earlier 1}} ({{.Earlier}} times){{end}}</label>
+  <p class="note">Tick this if you are only logging in again. Leave it if you also use the agent somewhere else, such as on
+  another computer.</p>{{end}}
   {{if .Delegates}}<p>Some or all of this may be passed on to:
   {{range $i, $name := .Delegates}}{{if $i}}, {{end}}<strong>{{$name}}</strong>{{end}}.</p>{{end}}
   <p class="note">The agent chooses when to use these permissions, without asking again. An agent can be

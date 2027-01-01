@@ -60,25 +60,46 @@ func (s *Server) revokeAll(ctx context.Context, userID string) (ids []string, er
 		if err := lockGrantsOf(ctx, tx, userID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, "SELECT "+grantColumns+` FROM grants g
-			WHERE g.user_id = $1 AND cardinality(g.lineage) = 1 AND g.revoked_at IS NULL AND g.expires_at > $2 ORDER BY g.id`,
-			userID, s.now())
-		if err != nil {
-			return err
-		}
-		grants, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (g grant, err error) { return g, row.Scan(g.fields()...) })
-		if err != nil {
-			return err
-		}
-		for _, g := range grants {
-			if err := s.revoke(ctx, tx, &g, "revoked by the user, with all other agents"); err != nil {
-				return err
-			}
-			ids = append(ids, g.id)
-		}
-		return nil
+		ids, err = s.revokeWhere(ctx, tx, "revoked by the user, with all other agents", "g.user_id = $2", userID)
+		return err
 	})
 	return ids, err
+}
+
+// activeFor selects what a user already lets an agent do at a resource.
+const activeFor = "g.user_id = $2 AND g.client_id = $3 AND g.resource = $4"
+
+// revokeWhere ends the active grants that came from a user and match a condition.
+// Its parameters start at $2.
+func (s *Server) revokeWhere(ctx context.Context, tx pgx.Tx, reason, condition string, args ...any) (ids []string, err error) {
+	rows, err := tx.Query(ctx, "SELECT "+grantColumns+` FROM grants g
+		WHERE cardinality(g.lineage) = 1 AND g.revoked_at IS NULL AND g.expires_at > $1 AND `+condition+" ORDER BY g.id",
+		append([]any{s.now()}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	grants, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (g grant, err error) { return g, row.Scan(g.fields()...) })
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range grants {
+		if err := s.revoke(ctx, tx, &g, reason); err != nil {
+			return nil, err
+		}
+		ids = append(ids, g.id)
+	}
+	return ids, nil
+}
+
+// endUnused ends grants whose agent never picked up its code, for example because
+// the login was broken off. No token exists for them, but users would see them as
+// active. The extra time allows for servers whose clocks differ.
+func (s *Server) endUnused(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := s.revokeWhere(ctx, tx, "the agent never used it", `EXISTS (SELECT 1 FROM authorization_codes c
+			WHERE c.grant_id = g.id AND c.consumed_at IS NULL AND c.expires_at < $2)`, s.now().Add(-codeTTL))
+		return err
+	})
 }
 
 // Deliver sends queued revocation events that are due, and reports how many

@@ -184,8 +184,12 @@ func (r *statusRecorder) WriteHeader(status int) {
 	r.ResponseWriter.WriteHeader(status)
 }
 
-// Purge deletes rows that no longer affect any decision.
+// Purge deletes rows that no longer affect any decision, and ends grants that were
+// never used.
 func (s *Server) Purge(ctx context.Context) error {
+	if err := s.endUnused(ctx); err != nil {
+		return err
+	}
 	batch := &pgx.Batch{}
 	for _, sql := range []string{
 		"DELETE FROM client_assertions WHERE expires_at < $1",
