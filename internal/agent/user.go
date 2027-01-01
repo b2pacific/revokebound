@@ -76,13 +76,42 @@ func (u *ScriptedUser) Decide(ctx context.Context, authURL, redirectURI string) 
 // Revoke logs in and revokes the named agent on the user's own page. It returns
 // what the page then says.
 func (u *ScriptedUser) Revoke(ctx context.Context, issuer, agentName string) (string, error) {
-	jar, err := cookiejar.New(nil)
+	in, err := u.LogIn(ctx, issuer)
 	if err != nil {
 		return "", err
+	}
+	return in.Revoke(ctx, agentName)
+}
+
+// LoggedIn is the browser of a scripted user who has logged in.
+type LoggedIn struct {
+	browser *http.Client
+	issuer  string
+}
+
+// LogIn logs in without doing anything else. Checking a password is slow on
+// purpose, so do it first when the time of a revocation matters.
+func (u *ScriptedUser) LogIn(ctx context.Context, issuer string) (*LoggedIn, error) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, err
 	}
 	browser := &http.Client{Jar: jar}
 	p, err := load(ctx, browser, http.MethodPost, issuer+"/login",
 		url.Values{"username": {u.Username}, "password": {u.Password}, "next": {"/grants"}})
+	if err != nil {
+		return nil, err
+	}
+	if p.status != http.StatusOK {
+		return nil, fmt.Errorf("the login failed (status %d)", p.status)
+	}
+	return &LoggedIn{browser: browser, issuer: issuer}, nil
+}
+
+// Revoke revokes the named agent on the user's own page. It returns what the
+// page then says.
+func (l *LoggedIn) Revoke(ctx context.Context, agentName string) (string, error) {
+	p, err := load(ctx, l.browser, http.MethodGet, l.issuer+"/grants", nil)
 	if err != nil {
 		return "", err
 	}
@@ -91,7 +120,7 @@ func (u *ScriptedUser) Revoke(ctx context.Context, issuer, agentName string) (st
 	if !found || m == nil {
 		return "", fmt.Errorf("%s has no active grant on the page (status %d)", agentName, p.status)
 	}
-	if p, err = load(ctx, browser, http.MethodPost, issuer+"/grants", url.Values{"grant": {m[1]}}); err != nil {
+	if p, err = load(ctx, l.browser, http.MethodPost, l.issuer+"/grants", url.Values{"grant": {m[1]}}); err != nil {
 		return "", err
 	}
 	if m := statusText.FindStringSubmatch(p.body); m != nil {

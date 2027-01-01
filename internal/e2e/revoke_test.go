@@ -55,6 +55,10 @@ func TestRevocationStopsRunningWorkAndSubAgents(t *testing.T) {
 	ctx := t.Context()
 	issuer, main, sub := s.both()
 	s.list(sub)
+	user, err := alice.LogIn(ctx, issuer) // now, because it can take longer than the digest
+	if err != nil {
+		t.Fatal(err)
+	}
 	type outcome struct {
 		res *mcp.CallToolResult
 		err error
@@ -66,7 +70,7 @@ func TestRevocationStopsRunningWorkAndSubAgents(t *testing.T) {
 	}()
 	time.Sleep(500 * time.Millisecond) // the digest takes three seconds
 
-	status, err := alice.Revoke(ctx, issuer, "Assistant")
+	status, err := user.Revoke(ctx, "Assistant")
 	if err != nil {
 		t.Fatal(err)
 	}
