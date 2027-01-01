@@ -94,7 +94,7 @@ func (s *Server) externalCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err == nil {
-		err = s.startSession(w, r, userID)
+		err = s.startSession(w, r, userID, nil)
 	}
 	if err != nil {
 		s.serverError(w, r, err)

@@ -3,8 +3,10 @@ package authserver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -122,7 +124,7 @@ func TestUsernameCanGoToAnotherAccount(t *testing.T) {
 	alice, bob := h.cfg.Users[0], h.cfg.Users[1]
 	check := func(username, want string) {
 		t.Helper()
-		if id, err := h.checkPassword(t.Context(), username, testPassword); id != want || err != nil {
+		if id, _, err := h.checkPassword(t.Context(), username, testPassword); id != want || err != nil {
 			t.Errorf("%s logs in as %q, want %q, %v", username, id, want, err)
 		}
 	}
@@ -147,7 +149,7 @@ func TestRemovedUserTakesAsLongAsAnUnknownOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if id, err := h.checkPassword(t.Context(), "alice", testPassword); id != "" || err != nil {
+	if id, _, err := h.checkPassword(t.Context(), "alice", testPassword); id != "" || err != nil {
 		t.Errorf("id %q, %v", id, err)
 	}
 	if d := time.Since(start); d < 15*time.Millisecond { // a real hash takes about 50 ms
@@ -167,7 +169,7 @@ func TestLoginTimeDoesNotDependOnTheHash(t *testing.T) {
 	try := func(username string) time.Duration {
 		t.Helper()
 		start := time.Now()
-		if id, err := h.checkPassword(t.Context(), username, "wrong"); id != "" || err != nil {
+		if id, _, err := h.checkPassword(t.Context(), username, "wrong"); id != "" || err != nil {
 			t.Errorf("%s: id %q, %v", username, id, err)
 		}
 		return time.Since(start)
@@ -325,5 +327,55 @@ func TestNewPasswordEndsSessions(t *testing.T) {
 	// Agents were approved one by one, and the user can revoke them.
 	if got, _, _ := h.introspectAs(notes, tok.AccessToken); !got.Active {
 		t.Error("an approved agent lost its access")
+	}
+}
+
+// Two servers share a database. One checks a password while the other starts
+// with a new one, and must not open a session that outlives it.
+func TestLoginDuringAPasswordChangeIsRefused(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	id, hash, err := h.checkPassword(ctx, "alice", testPassword)
+	if id == "" || err != nil {
+		t.Fatalf("id %q, %v", id, err)
+	}
+	login := func() error {
+		return h.startSession(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/login", nil), id, hash)
+	}
+	if err := login(); err != nil {
+		t.Fatalf("without a change: %v", err)
+	}
+	// As seedUsers does, in the same order.
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	for _, sql := range []string{"UPDATE users SET username = 'local:' || id", "DELETE FROM sessions",
+		"UPDATE users SET username = 'alice', password_hash = 'new' WHERE id = 'user-alice'"} {
+		if _, err := tx.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- login() }()
+	select {
+	case err := <-done:
+		t.Errorf("the login did not wait for the change: %v", err)
+		done <- err
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, errAccountChanged) {
+		t.Errorf("during the change: err = %v", err)
+	}
+	if err := login(); !errors.Is(err, errAccountChanged) {
+		t.Errorf("after the change: err = %v", err)
+	}
+	var n int
+	if err := h.pool.QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d sessions, want none, %v", n, err)
 	}
 }

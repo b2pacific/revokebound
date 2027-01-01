@@ -124,10 +124,19 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, http.StatusTooManyRequests, "Too many attempts for this username. Try again in 15 minutes.")
 		return
 	}
-	userID, err := s.checkPassword(r.Context(), username, r.PostForm.Get("password"))
+	userID, hash, err := s.checkPassword(r.Context(), username, r.PostForm.Get("password"))
 	if err != nil {
 		s.serverError(w, r, err)
 		return
+	}
+	if userID != "" {
+		err = s.startSession(w, r, userID, hash)
+		if errors.Is(err, errAccountChanged) {
+			userID = ""
+		} else if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
 	}
 	if userID == "" {
 		// The username is not recorded: people type passwords into that field.
@@ -139,10 +148,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.pool.Exec(r.Context(), "DELETE FROM login_attempts WHERE username_hash = $1", counter); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	if err := s.startSession(w, r, userID); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -207,14 +212,13 @@ func safeNext(next string) bool {
 	return next == grantsPath || next == activityPath || strings.HasPrefix(next, "/authorize?")
 }
 
-// checkPassword returns the user's ID, or "" if the credentials are wrong. It
-// takes as long for every username, so that the time does not tell which exist.
-func (s *Server) checkPassword(ctx context.Context, username, password string) (string, error) {
-	var id string
-	var hash []byte
-	err := s.pool.QueryRow(ctx, "SELECT id, password_hash FROM users WHERE username = $1", username).Scan(&id, &hash)
+// checkPassword returns the user's ID, or "" if the credentials are wrong, and
+// the password hash that it checked. It takes as long for every username, so that
+// the time does not tell which exist.
+func (s *Server) checkPassword(ctx context.Context, username, password string) (id string, hash []byte, err error) {
+	err = s.pool.QueryRow(ctx, "SELECT id, password_hash FROM users WHERE username = $1", username).Scan(&id, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
+		return "", nil, err
 	}
 	cost, err := bcrypt.Cost(hash)
 	if err != nil { // unknown, or no local login
@@ -229,23 +233,33 @@ func (s *Server) checkPassword(ctx context.Context, username, password string) (
 	// cost, from this one up to the strongest, adds exactly the missing time.
 	for ; cost < strongest; cost++ {
 		if _, err := bcrypt.GenerateFromPassword([]byte("unused"), cost); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
-		return "", nil
+		return "", nil, nil
 	}
-	return id, nil
+	return id, hash, nil
 }
+
+var errAccountChanged = errors.New("the password was changed, or the user removed, during the login")
 
 // startSession logs a user in. The browser gets a random value and the database
 // only its hash.
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID string) error {
+//
+// passwordHash is what the login was checked against, or empty for a user who
+// logs in elsewhere. Another server may have changed it since. Locking the row
+// makes seedUsers wait and then end this session, or makes this wait and refuse.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID string, passwordHash []byte) error {
 	secret, hash := newSecret()
 	expires := s.now().Add(sessionTTL)
-	if _, err := s.pool.Exec(r.Context(), "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)",
-		hash, userID, expires); err != nil {
+	tag, err := s.pool.Exec(r.Context(), `INSERT INTO sessions (token_hash, user_id, expires_at)
+		SELECT $1, id, $3 FROM users WHERE id = $2 AND password_hash = $4 FOR SHARE`, hash, userID, expires, string(passwordHash))
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errAccountChanged
 	}
 	if err := s.audit(r.Context(), s.pool, auditEvent{event: "login.succeeded", userID: userID}); err != nil {
 		return err
