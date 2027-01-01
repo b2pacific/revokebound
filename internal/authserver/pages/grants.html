@@ -9,6 +9,8 @@
 {{template "everywhere.html"}}
 <p>Revoking an agent also stops every agent it passed
 your permission on to. <a href="/activity">See what they did</a></p>
+{{if .Several}}<form method="post" action="/grants/all"><button>Revoke all agents</button>
+<span class="note">Stops every agent below at once.</span></form>{{end}}
 {{range .Grants}}
 <section class="grant depth-{{.Depth}}{{if not .Active}} ended{{end}}">
   <h2>{{.Agent}}</h2>

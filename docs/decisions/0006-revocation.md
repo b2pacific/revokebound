@@ -28,10 +28,15 @@ seconds at most, counted from before the question was asked. PostgreSQL's
 server's process stalls. That needs PostgreSQL 17.
 
 **Delivery.** The event is queued in the transaction that revokes, sent at once,
-and retried with backoff. The first attempt sends that event alone, so an MCP
-server that does not answer cannot delay the others. The user's page says
+and retried with backoff. The first attempt sends only what was just
+revoked, to all MCP servers at the same time, so one that does not answer cannot
+delay the others. The user's page says
 "confirmed" only after the MCP server replied, and otherwise gives the time by
 which running calls end.
+
+**Revoking all agents** ends all of a user's grants in one transaction. It takes
+turns with approvals by the same user: one that came first is revoked too, and one
+that comes later counts as a new decision and is shown on the page.
 
 **Not standard.** The event uses the format of RFC 8417 and the push style of RFC
 8935. Its type and subject come from an individual draft

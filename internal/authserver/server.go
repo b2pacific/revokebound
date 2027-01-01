@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /activity", s.activityPage)
 	mux.HandleFunc("GET /grants", s.grantsPage)
 	mux.HandleFunc("POST /grants", s.form(s.revokeFromPage))
+	mux.HandleFunc("POST /grants/all", s.revokeAllFromPage)
 	mux.HandleFunc("GET /jwks.json", s.jwks)
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.metadata)
 	mux.HandleFunc("GET /login", s.loginPage)
