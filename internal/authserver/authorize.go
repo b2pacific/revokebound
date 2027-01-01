@@ -28,7 +28,7 @@ type authRequest struct {
 // in, and shows the consent page.
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
+	if err != nil || !storable(q) {
 		s.errorPage(w, r, http.StatusBadRequest, "The request is malformed.")
 		return
 	}
