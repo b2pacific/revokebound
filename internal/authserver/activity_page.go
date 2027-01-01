@@ -14,6 +14,7 @@ const activityPath = "/activity"
 var eventText = map[string]string{
 	"login.succeeded":     "You logged in",
 	"logout":              "You logged out",
+	"logout.everywhere":   "You logged out everywhere",
 	"consent.approved":    "You approved an agent",
 	"consent.denied":      "You refused an agent",
 	"token.issued":        "Access was issued or renewed",

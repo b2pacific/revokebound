@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.form(s.login))
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("POST /logout/everywhere", s.logoutEverywhere)
 	if s.external != nil {
 		mux.HandleFunc("GET "+externalLoginPath, s.externalStart)
 		mux.HandleFunc("GET "+externalCallbackPath, s.externalCallback)

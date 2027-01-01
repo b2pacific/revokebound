@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="/style.css">
 <h1>Agents acting for you</h1>
 {{template "account.html" .Username}}
+{{template "everywhere.html"}}
 <p>Revoking an agent also stops every agent it passed
 your permission on to. <a href="/activity">See what they did</a></p>
 {{range .Grants}}
