@@ -268,6 +268,9 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID str
 	return nil
 }
 
+// loggedOutPath is where a browser goes after logging out.
+var loggedOutPath = "/login?" + url.Values{"next": {grantsPath}}.Encode()
+
 // logout ends the browser's session, and with it every request that still waits
 // for an answer there. Agents that were approved keep their access.
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -288,7 +291,32 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.Redirect(w, r, "/login?"+url.Values{"next": {grantsPath}}.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, loggedOutPath, http.StatusSeeOther)
+}
+
+// logoutEverywhere ends all sessions of the user, for example one left open on a
+// device that is out of reach. Agents that were approved keep their access.
+func (s *Server) logoutEverywhere(w http.ResponseWriter, r *http.Request) {
+	ses, err := s.currentSession(r)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if ses != nil {
+		err := pgx.BeginFunc(r.Context(), s.pool, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(r.Context(), "DELETE FROM sessions WHERE user_id = $1", ses.userID)
+			if err != nil || tag.RowsAffected() == 0 {
+				return err
+			}
+			return s.audit(r.Context(), tx, auditEvent{event: "logout.everywhere", userID: ses.userID,
+				detail: map[string]any{"sessions": tag.RowsAffected()}})
+		})
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
+	http.Redirect(w, r, loggedOutPath, http.StatusSeeOther)
 }
 
 func (s *Server) https() bool {

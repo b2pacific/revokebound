@@ -105,6 +105,46 @@ func TestLogout(t *testing.T) {
 	}
 }
 
+func TestLogoutEverywhere(t *testing.T) {
+	h := newHarness(t)
+	here, elsewhere, bobs := h.browser(), h.browser(), h.browser()
+	here.login("alice")
+	elsewhere.login("alice")
+	bobs.login("bob")
+	tok := h.requestToken(h.codeForm("assistant", h.approve("notes:read")))
+	const button = `action="/logout/everywhere"`
+	for _, path := range []string{grantsPath, activityPath} {
+		if _, body := here.get(path); !strings.Contains(body, button) {
+			t.Errorf("%s does not offer it", path)
+		}
+	}
+	if resp, _ := here.post("/logout/everywhere", nil, "Sec-Fetch-Site", "cross-site"); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("from another site: status %d", resp.StatusCode)
+	}
+	if resp, _ := h.browser().post("/logout/everywhere", nil); resp.Header.Get("Location") != loggedOutPath {
+		t.Errorf("without a session: status %d", resp.StatusCode)
+	}
+	if !here.loggedIn() || !elsewhere.loggedIn() {
+		t.Fatal("a request that should do nothing ended a session")
+	}
+	if resp, _ := here.post("/logout/everywhere", nil); resp.Header.Get("Location") != loggedOutPath {
+		t.Errorf("status %d, location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if here.loggedIn() || elsewhere.loggedIn() {
+		t.Error("a session survived")
+	}
+	if !bobs.loggedIn() {
+		t.Error("another user was logged out")
+	}
+	if got, _, _ := h.introspectAs(notes, tok.AccessToken); !got.Active {
+		t.Error("an approved agent lost its access")
+	}
+	here.login("alice")
+	if _, body := here.get(activityPath); strings.Count(body, "You logged out everywhere") != 1 {
+		t.Error("the activity page does not show it once")
+	}
+}
+
 // restart starts the server again with other local accounts.
 func (h *harness) restart(users []User, keep bool) {
 	h.t.Helper()
