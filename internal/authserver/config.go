@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/go-jose/go-jose/v4"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // Config is the static configuration of the server.
@@ -147,6 +148,46 @@ func (c *Config) validate() error {
 		errs = append(errs, c.checkScopes(fmt.Sprintf("client %q", cl.ID), cl.Allowed))
 	}
 	errs = append(errs, c.checkScopes("unregistered clients", c.UnregisteredScopes))
+	errs = append(errs, c.checkUsers(), c.checkUnique())
+	return errors.Join(errs...)
+}
+
+// checkUsers also refuses an empty password hash, because in the database that
+// marks a user who logs in elsewhere.
+func (c *Config) checkUsers() error {
+	var errs []error
+	for _, u := range c.Users {
+		if u.ID == "" || u.Username == "" {
+			errs = append(errs, fmt.Errorf("user %q needs an ID and a username", u.ID))
+		}
+		if _, err := bcrypt.Cost([]byte(u.PasswordHash)); err != nil {
+			errs = append(errs, fmt.Errorf("user %q needs a bcrypt password hash", u.ID)) // never quote it
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkUnique refuses entries that share an ID, because only one would count.
+func (c *Config) checkUnique() error {
+	var errs []error
+	seen := map[[2]string]bool{}
+	check := func(what, value string) {
+		if key := [2]string{what, value}; seen[key] {
+			errs = append(errs, fmt.Errorf("%s %q is used twice", what, value))
+		} else {
+			seen[key] = true
+		}
+	}
+	for _, r := range c.Resources {
+		check("resource ID", r.ID)
+	}
+	for _, cl := range c.Clients {
+		check("client ID", cl.ID)
+	}
+	for _, u := range c.Users {
+		check("user ID", u.ID)
+		check("username", u.Username)
+	}
 	return errors.Join(errs...)
 }
 

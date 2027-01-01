@@ -8,7 +8,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -134,8 +137,25 @@ func (s *Server) form(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "malformed form", http.StatusBadRequest)
 			return
 		}
+		if !storable(r.PostForm) {
+			http.Error(w, "malformed form", http.StatusBadRequest)
+			return
+		}
 		next(w, r)
 	}
+}
+
+// storable reports whether PostgreSQL can store every value as text. Otherwise a
+// caller's mistake would surface as a database error.
+func storable(form url.Values) bool {
+	for _, values := range form {
+		for _, v := range values {
+			if !utf8.ValidString(v) || strings.Contains(v, "\x00") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // logRequests logs the path only. Query strings here carry codes and state.

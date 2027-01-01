@@ -258,3 +258,27 @@ func TestCallsAndRefusalsAreRecorded(t *testing.T) {
 		t.Error("a call ran without a record")
 	}
 }
+
+func TestServerAtTheRootOfItsHost(t *testing.T) {
+	for _, id := range []string{"https://notes.example", "https://notes.example/"} {
+		v, err := NewVerifier(Config{Issuer: testIssuer, Resource: id, JWKSURL: testIssuer + "/jwks.json"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		guard := &Guard{Verifier: v, Introspector: &Introspector{}, Proofs: &dpop.Verifier{}, Log: slog.New(slog.DiscardHandler),
+			Audit:     func(context.Context, audit.Event) error { return nil },
+			OnRevoked: func(context.Context, revocation.Event) error { return nil }}
+		h, err := guard.Handler(mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for path, want := range map[string]int{"/": http.StatusUnauthorized, "/other": http.StatusNotFound,
+			"/.well-known/oauth-protected-resource": http.StatusOK} {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if rec.Code != want {
+				t.Errorf("%s: %s: status %d, want %d", id, path, rec.Code, want)
+			}
+		}
+	}
+}

@@ -88,8 +88,12 @@ func (g *Guard) Handler(server *mcp.Server) (http.Handler, error) {
 	toSDK := auth.RequireBearerToken(tokenInfo, &auth.RequireBearerTokenOptions{ClockSkew: token.ClockSkew})
 	protected := g.authenticate(metadataURL, toSDK(g.challengeScope(metadataURL, inner)))
 
+	mcpPath := res.Path
+	if mcpPath == "" || mcpPath == "/" {
+		mcpPath = "/{$}" // the root only, not everything below it
+	}
 	mux := http.NewServeMux()
-	mux.Handle(res.Path, http.NewCrossOriginProtection().Handler(protected))
+	mux.Handle(mcpPath, http.NewCrossOriginProtection().Handler(protected))
 	mux.HandleFunc("POST "+revocation.Path, g.receiveRevocation)
 	mux.Handle(path, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               g.Verifier.resource,
