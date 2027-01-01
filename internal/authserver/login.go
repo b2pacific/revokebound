@@ -27,6 +27,7 @@ var absentUserHash = func() []byte {
 
 // seedUsers makes the local accounts match the configuration. An account that is
 // no longer there loses its password, its sessions and every agent acting for it.
+// One with a new password loses its sessions only.
 func (s *Server) seedUsers(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('revokebound users', 0))"); err != nil {
@@ -38,6 +39,11 @@ func (s *Server) seedUsers(ctx context.Context) error {
 		}
 		ids := []string{} // not nil: "<> ALL (NULL)" would match no account
 		for _, u := range s.cfg.Users {
+			// Whoever knew the old password may still be logged in with it.
+			if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1
+				AND EXISTS (SELECT 1 FROM users WHERE id = $1 AND password_hash <> $2)`, u.ID, u.PasswordHash); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)
 				ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash`,
 				u.ID, u.Username, u.PasswordHash); err != nil {

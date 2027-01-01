@@ -21,7 +21,8 @@ type Config struct {
 	Resources []Resource `json:"resources"`
 	Clients   []Client   `json:"clients"`
 	// Users are the local login accounts. Removing one ends its access when the
-	// server next starts.
+	// server next starts. Changing a password ends the user's sessions then, but
+	// not the access of agents the user approved.
 	Users []User `json:"users"`
 	// UnregisteredScopes is the most that agents without registration may get,
 	// by resource ID. Empty means that such agents are refused.
