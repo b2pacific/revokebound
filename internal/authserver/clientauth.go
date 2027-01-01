@@ -54,6 +54,9 @@ func (s *Server) claimedClient(ctx context.Context, raw string) (*Client, error)
 	}
 	id := claims.Subject
 	if s.cfg.client(id) == nil {
+		if !isDocumentURL(id) {
+			return nil, nil // neither registered nor self-published
+		}
 		var approved bool
 		if err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM grants WHERE client_id = $1 AND expires_at > $2)", id, s.now()).Scan(&approved); err != nil {
 			return nil, err

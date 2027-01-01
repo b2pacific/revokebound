@@ -128,7 +128,8 @@ func (s *service) digest(ctx context.Context, req *mcp.CallToolRequest, _ struct
 			return createInput{}, ctx.Err()
 		}
 		body := "You have notes about: " + strings.Join(titles, ", ")
-		return createInput{Title: "Digest", Body: body[:min(len(body), maxBody)]}, nil
+		// The cut can fall inside a character, and PostgreSQL refuses half of one.
+		return createInput{Title: "Digest", Body: strings.ToValidUTF8(body[:min(len(body), maxBody)], "")}, nil
 	})
 }
 

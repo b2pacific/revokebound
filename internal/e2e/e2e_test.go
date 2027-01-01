@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -354,5 +355,20 @@ func TestAgentLearnsThatRevocationFailed(t *testing.T) {
 	impostor.Key = newKey(t, "assistant-1")
 	if err := impostor.Revoke(t.Context(), server, tok); err == nil {
 		t.Error("no error for a refused revocation")
+	}
+}
+
+// Cutting the text in the middle of a character would make PostgreSQL refuse it.
+func TestDigestOfLongTitlesIsSaved(t *testing.T) {
+	s := start(t)
+	// With this title the limit falls inside a character.
+	if _, err := s.db.Exec(t.Context(), "INSERT INTO notes (owner, created_by, title, body) VALUES ('user-bob', 'test', $1, '')",
+		"a"+strings.Repeat("日", 4000)); err != nil {
+		t.Fatal(err)
+	}
+	session := s.connect("bob", nil, notes.ScopeRead, notes.ScopeWrite)
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "write_digest", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		t.Errorf("%v %+v", err, res)
 	}
 }

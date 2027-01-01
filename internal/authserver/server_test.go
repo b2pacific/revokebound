@@ -19,6 +19,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/b2pacific/revokebound/internal/assertion"
 	"github.com/b2pacific/revokebound/internal/pgtest"
 )
 
@@ -174,4 +175,28 @@ func newECKey(t *testing.T) *ecdsa.PrivateKey {
 		t.Fatal(err)
 	}
 	return k
+}
+
+// PostgreSQL cannot store a zero byte or broken UTF-8. Sending one is the
+// caller's mistake and must not look like a failure of this server.
+func TestTextThatCannotBeStoredIsRefused(t *testing.T) {
+	h := newHarness(t)
+	b := h.browser()
+	b.login("alice")
+	for _, bad := range []string{"a\x00b", "a\xffb"} {
+		if resp, _ := b.post("/login", url.Values{"username": {bad}, "password": {"x"}, "next": {grantsPath}}); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("username %q: status %d", bad, resp.StatusCode)
+		}
+		params := authParams()
+		params.Set("state", bad)
+		if resp, _ := b.get("/authorize?" + params.Encode()); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("state %q: status %d", bad, resp.StatusCode)
+		}
+	}
+	form := h.clientForm("assistant")
+	form.Set("client_assertion", h.assertion("assistant", assertion.JWTType, h.assertionClaims("a\x00b")))
+	form.Set("grant_type", "refresh_token")
+	if resp, _ := b.post("/token", form); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("client ID with a zero byte: status %d", resp.StatusCode)
+	}
 }
