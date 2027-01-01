@@ -45,20 +45,60 @@ func (s *Server) revoke(ctx context.Context, tx pgx.Tx, g *grant, reason string)
 		detail: map[string]any{"reason": reason}})
 }
 
+// lockGrantsOf makes approvals by a user and revokeAll take turns. Otherwise an
+// approval that is not committed yet would escape unseen.
+func lockGrantsOf(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('revokebound grants of ' || $1, 0))", userID)
+	return err
+}
+
+// revokeAll ends everything that agents may do for a user, in one step. It
+// returns the grants for deliverNow. Those received from another agent end with
+// the grant they came from.
+func (s *Server) revokeAll(ctx context.Context, userID string) (ids []string, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockGrantsOf(ctx, tx, userID); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "SELECT "+grantColumns+` FROM grants g
+			WHERE g.user_id = $1 AND cardinality(g.lineage) = 1 AND g.revoked_at IS NULL AND g.expires_at > $2 ORDER BY g.id`,
+			userID, s.now())
+		if err != nil {
+			return err
+		}
+		grants, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (g grant, err error) { return g, row.Scan(g.fields()...) })
+		if err != nil {
+			return err
+		}
+		for _, g := range grants {
+			if err := s.revoke(ctx, tx, &g, "revoked by the user, with all other agents"); err != nil {
+				return err
+			}
+			ids = append(ids, g.id)
+		}
+		return nil
+	})
+	return ids, err
+}
+
 // Deliver sends queued revocation events that are due, and reports how many
 // were not acknowledged. Run it regularly for retries.
 func (s *Server) Deliver(ctx context.Context) error { return s.deliver(ctx, nil) }
 
-// deliver sends the due events of one grant, or of all if grantID is nil.
-func (s *Server) deliver(ctx context.Context, grantID *string) error {
-	now := s.now()
+// deliver sends the due events of some grants, or a batch of all that are due if
+// grantIDs is nil.
+func (s *Server) deliver(ctx context.Context, grantIDs []string) error {
+	now, limit := s.now(), deliverBatch
+	if grantIDs != nil {
+		limit = len(grantIDs)
+	}
 	rows, err := s.pool.Query(ctx, `UPDATE revocation_events SET attempts = attempts + 1, next_attempt = $2
 		WHERE grant_id IN (SELECT grant_id FROM revocation_events
 			WHERE acknowledged_at IS NULL AND next_attempt <= $1 AND revoked_at > $3
-				AND grant_id = COALESCE($5::uuid, grant_id)
+				AND ($5::uuid[] IS NULL OR grant_id = ANY($5))
 			ORDER BY next_attempt LIMIT $4 FOR UPDATE SKIP LOCKED)
 		RETURNING grant_id::text, resource, revoked_at, attempts`,
-		now, now.Add(deliveryLease), now.Add(-deliverFor), deliverBatch, grantID)
+		now, now.Add(deliveryLease), now.Add(-deliverFor), limit, grantIDs)
 	if err != nil {
 		return err
 	}
@@ -122,14 +162,14 @@ func (s *Server) send(ctx context.Context, res *Resource, e revocation.Event) er
 	return nil
 }
 
-// deliverNow sends the event of a grant that was just revoked without waiting for
+// deliverNow sends the events of grants that were just revoked without waiting for
 // the next regular run. It leaves other events alone, because one MCP server that
 // does not answer would delay them all. Failures are retried in the regular run,
 // so they are only logged.
-func (s *Server) deliverNow(ctx context.Context, grantID string) {
+func (s *Server) deliverNow(ctx context.Context, grantIDs ...string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*deliveryTimeout)
 	defer cancel()
-	if err := s.deliver(ctx, &grantID); err != nil {
+	if err := s.deliver(ctx, grantIDs); err != nil {
 		s.log.WarnContext(ctx, "revocation not confirmed yet", "error", err)
 	}
 }

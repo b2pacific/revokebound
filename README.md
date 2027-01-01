@@ -41,7 +41,8 @@ lost, a running write is cut off 10 seconds after its call began.
   (DPoP)
 - **Delegation:** a sub-agent gets the same authority or less, under its own
   identity, with the whole chain visible
-- **Revocation:** ends every descendant and aborts running writes
+- **Revocation:** ends every descendant and aborts running writes, for one agent or
+  all at once
 - **Enforcement:** permission checked per tool, with a live check on every call;
   unclassified tools are refused
 - **Audit:** consents, tokens, delegations and tool calls in a hash chain, and a

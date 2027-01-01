@@ -223,6 +223,9 @@ func (s *Server) decide(ctx context.Context, d decision) (redirectURI string, pa
 				detail: map[string]any{"resource": resource, "requested": requested}})
 		}
 		g := &grant{userID: d.session.userID, clientID: clientID, resource: resource, scopes: granted, expiresAt: s.now().Add(duration)}
+		if err := lockGrantsOf(ctx, tx, g.userID); err != nil {
+			return err
+		}
 		if err := s.createGrant(ctx, tx, g, nil); err != nil {
 			return err
 		}

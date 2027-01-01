@@ -31,10 +31,17 @@ func (s *Server) grantsPage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	separate := 0
+	for _, v := range views {
+		if v.Active && v.Depth == 0 {
+			separate++
+		}
+	}
 	s.render(w, r, http.StatusOK, "grants", struct {
 		Username string
+		Several  bool // more than one to revoke
 		Grants   []grantView
-	}{ses.username, views})
+	}{ses.username, separate > 1, views})
 }
 
 // recentlyEnded is how long a grant stays on the page after it ended.
@@ -126,5 +133,27 @@ func (s *Server) revokeFromPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.deliverNow(r.Context(), g.id)
+	http.Redirect(w, r, grantsPath, http.StatusSeeOther)
+}
+
+// revokeAllFromPage ends the access of all the user's agents.
+func (s *Server) revokeAllFromPage(w http.ResponseWriter, r *http.Request) {
+	ses, err := s.currentSession(r)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if ses == nil {
+		s.errorPage(w, r, http.StatusUnauthorized, "You are no longer logged in.")
+		return
+	}
+	ids, err := s.revokeAll(r.Context(), ses.userID)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if len(ids) > 0 {
+		s.deliverNow(r.Context(), ids...)
+	}
 	http.Redirect(w, r, grantsPath, http.StatusSeeOther)
 }
