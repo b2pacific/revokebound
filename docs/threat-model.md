@@ -22,7 +22,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 |---|---|---|
 | Stolen access token | Bound to the agent's DPoP key, one audience, 5 minutes | Servers that set `AllowBearer` accept unbound tokens from anyone |
 | Captured DPoP proof | Single use, one minute, tied to the token, method and URL | The body is not signed; TLS must protect it |
-| Stolen refresh token | Needs the client's private key as well. For an agent without a key, it works once, and a second use revokes the grant | Theft of both. Without a key, the thief has access until the agent next refreshes or the grant ends |
+| Stolen refresh token | Needs the client's private key as well. For an agent without a key, it works once, and a second use revokes the grant | Theft of both. Without a key, the thief has access until the agent next refreshes or the grant ends, by default after an hour |
 | Stolen authorization code | PKCE, client authentication, 1-minute life, single use; reuse revokes the grant | Running reads can finish |
 | Replayed client assertion | Issuer-only audience, single use | Theft of the agent's private key |
 | Forged token | Fixed algorithm, type, issuer and key checks; the authorization server must also know the token | Theft of the signing key allows false revocations |
@@ -63,4 +63,6 @@ This holds only for tools that make all their changes through `fence.Write`.
 - On `localhost`, cookies are shared between ports, so other local services can
   receive the demo session cookie.
 - Requests refused before a valid token was seen are not in the audit log.
+- Disabling a user at an external login provider does not end their agents' access
+  here, which can last up to `max_grant_minutes`.
 - The key-encryption key is not rotated automatically.

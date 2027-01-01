@@ -85,7 +85,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := consentView{RequestID: requestID, Username: ses.username, Client: client, Resource: req.resource,
-		RedirectHost: target.Host, Minutes: int(grantTTL / time.Minute),
+		RedirectHost: target.Host, Durations: s.cfg.durationViews(),
 		Unproven: client.Public && isLoopback(target.Hostname())}
 	for _, name := range req.scopes {
 		view.Scopes = append(view.Scopes, req.resource.scope(name))
@@ -166,7 +166,8 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := decision{session: ses, requestID: r.PostForm.Get("request"),
-		approve: r.PostForm.Get("decision") == "approve", scopes: r.PostForm["scope"]}
+		approve: r.PostForm.Get("decision") == "approve", scopes: r.PostForm["scope"],
+		minutes: r.PostForm.Get("minutes")}
 	redirectURI, params, err := s.decide(r.Context(), d)
 	if errors.Is(err, errBadDecision) {
 		s.errorPage(w, r, http.StatusBadRequest, "This request has expired or was already answered. Start again from the agent.")
@@ -184,13 +185,18 @@ type decision struct {
 	requestID string
 	approve   bool
 	scopes    []string // what the user left ticked
+	minutes   string   // how long the agent may act; empty means the usual time
 }
 
-var errBadDecision = errors.New("no such pending request, or a permission that was not requested")
+var errBadDecision = errors.New("no such pending request, or a choice that was not offered")
 
 // decide answers a pending request exactly once. On approval it creates the
 // grant and an authorization code.
 func (s *Server) decide(ctx context.Context, d decision) (redirectURI string, params url.Values, err error) {
+	duration, ok := s.cfg.chosenDuration(d.minutes)
+	if !ok {
+		return "", nil, errBadDecision
+	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var clientID, resource, state, challenge, jkt string
 		var requested []string
@@ -216,7 +222,7 @@ func (s *Server) decide(ctx context.Context, d decision) (redirectURI string, pa
 			return s.audit(ctx, tx, auditEvent{event: "consent.denied", userID: d.session.userID, clientID: clientID,
 				detail: map[string]any{"resource": resource, "requested": requested}})
 		}
-		g := &grant{userID: d.session.userID, clientID: clientID, resource: resource, scopes: granted, expiresAt: s.now().Add(grantTTL)}
+		g := &grant{userID: d.session.userID, clientID: clientID, resource: resource, scopes: granted, expiresAt: s.now().Add(duration)}
 		if err := s.createGrant(ctx, tx, g, nil); err != nil {
 			return err
 		}
@@ -229,7 +235,8 @@ func (s *Server) decide(ctx context.Context, d decision) (redirectURI string, pa
 		}
 		params = url.Values{"code": {code}, "state": {state}}
 		return s.audit(ctx, tx, auditEvent{event: "consent.approved", userID: d.session.userID, clientID: clientID,
-			grantID: g.id, detail: map[string]any{"resource": resource, "requested": requested, "granted": granted}})
+			grantID: g.id, detail: map[string]any{"resource": resource, "requested": requested, "granted": granted,
+				"minutes": int(duration / time.Minute)}})
 	})
 	return redirectURI, params, err
 }

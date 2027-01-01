@@ -38,7 +38,7 @@ type consentView struct {
 	Resource     *Resource
 	Scopes       []*Scope
 	Delegates    []string // names of agents that may receive part of this
-	Minutes      int
+	Durations    []durationView
 }
 
 type grantView struct {
@@ -46,7 +46,7 @@ type grantView struct {
 	Scopes                   []string
 	Depth                    int
 	Active                   bool
-	Expires                  time.Time
+	Ends                     string
 	Revoked                  *revokedView // set on the grant the user revoked
 }
 

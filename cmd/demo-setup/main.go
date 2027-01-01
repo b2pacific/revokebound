@@ -102,6 +102,7 @@ func run(root string) error {
 	// The same server, open to MCP clients that nobody registered.
 	cfg.UnregisteredScopes = map[string][]string{notesID: {notes.ScopeRead, notes.ScopeWrite}}
 	cfg.UnregisteredPublic = true
+	cfg.MaxGrantMinutes = 30 * 24 * 60
 	cfg.Resources[0].AllowBearer = true
 	openConfig, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
