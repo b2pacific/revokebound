@@ -36,10 +36,10 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Prompt injection | Permissions are enforced outside the model, which never sees a token. Tested with an agent that obeys every injected instruction | **Anything harmful the grant allows**, and passing on what it read through other channels |
 | Hostile keys and oversized input | Size limits on headers, bodies and proofs; a JWT library that limits key sizes | No rate limit on the token endpoint; put one in front |
 | Compromised sub-agent | Holds only what it was handed, with its own identity and key; revocable on its own | Anything that narrower grant allows |
-| Agent delegating too widely | Only to agents on its list, shown at consent; never more than it holds | The agent chooses among them without asking again |
+| Agent delegating too widely | Only to agents on its list; consent names everyone who can be reached; never more than it holds | The agent chooses among them without asking again |
 | Late revocation | Every call asks the authorization server; no answer means no access | See "What revocation guarantees" |
 | Audit tampering | Append-only triggers, hash chain, checkpoints in the server log | Whoever controls the database can rewrite everything after the last checkpoint kept elsewhere |
-| Password guessing | bcrypt, 10 attempts per username in 15 minutes | A stranger can lock a user out for 15 minutes; one guess against many usernames is not limited |
+| Password guessing | bcrypt, 10 attempts per username in 15 minutes, counted apart for a browser the user logged in with in the last 90 days | A stranger can lock a user out of any other browser for 15 minutes; one guess against many usernames is not limited |
 
 ## What revocation guarantees
 

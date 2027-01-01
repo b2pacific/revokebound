@@ -28,8 +28,10 @@ seconds at most, counted from before the question was asked. PostgreSQL's
 server's process stalls. That needs PostgreSQL 17.
 
 **Delivery.** The event is queued in the transaction that revokes, sent at once,
-and retried with backoff. The user's page says "confirmed" only after the MCP
-server replied, and otherwise gives the time by which running calls end.
+and retried with backoff. The first attempt sends that event alone, so an MCP
+server that does not answer cannot delay the others. The user's page says
+"confirmed" only after the MCP server replied, and otherwise gives the time by
+which running calls end.
 
 **Not standard.** The event uses the format of RFC 8417 and the push style of RFC
 8935. Its type and subject come from an individual draft
@@ -40,5 +42,6 @@ and the `revokebound_lineage` introspection member are our own.
 arXiv 2607.10487. This project's part is a small, tested implementation joined to
 OAuth and MCP.
 
-**Cost.** Two extra statements per write. The MCP server must keep its changes in
-one PostgreSQL transaction. Tools with outside effects are not covered.
+**Cost.** Two extra statements per write, and two connections reserved for
+revocations, because the writes they stop can hold all the others. The MCP server
+must keep its changes in one PostgreSQL transaction. Tools with outside effects are not covered.

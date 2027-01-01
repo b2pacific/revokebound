@@ -54,7 +54,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = 64 // every call asks the same server; the default keeps only 2 connections
+	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
 	v, err := resource.NewVerifier(resource.Config{Issuer: issuer, Resource: id, JWKSURL: issuer + "/jwks.json", Client: client})
 	if err != nil {
 		return err

@@ -5,7 +5,8 @@
 <title>Agents acting for you</title>
 <link rel="stylesheet" href="/style.css">
 <h1>Agents acting for you</h1>
-<p>You are logged in as <strong>{{.Username}}</strong>. Revoking an agent also stops every agent it passed
+{{template "account.html" .Username}}
+<p>Revoking an agent also stops every agent it passed
 your permission on to. <a href="/activity">See what they did</a></p>
 {{range .Grants}}
 <section class="grant depth-{{.Depth}}{{if not .Active}} ended{{end}}">
@@ -15,14 +16,14 @@ your permission on to. <a href="/activity">See what they did</a></p>
   {{if .Active}}
   <form method="post" action="/grants">
     <input type="hidden" name="grant" value="{{.ID}}">
-    <button>Revoke</button> <span class="note">Ends by itself at {{.Expires.Format "15:04"}}</span>
+    <button>Revoke</button> <span class="note">Ends by itself at {{.Expires.UTC.Format "15:04 UTC"}}</span>
   </form>
   {{else if .Revoked}}
     {{if .Revoked.Confirmed.IsZero}}
   <p role="status">Revoked. New calls are refused. {{.Resource}} has not confirmed yet, so a call that was already
-  running could still make a change until {{.Revoked.Latest.Format "15:04:05"}}.</p>
+  running could still make a change until {{.Revoked.Latest.UTC.Format "15:04:05 UTC"}}.</p>
     {{else}}
-  <p role="status">Revoked. {{.Resource}} confirmed at {{.Revoked.Confirmed.Format "15:04:05"}} that nothing can be
+  <p role="status">Revoked. {{.Resource}} confirmed at {{.Revoked.Confirmed.UTC.Format "15:04:05 UTC"}} that nothing can be
   changed under this permission any more.</p>
     {{end}}
   {{else}}<p>Ended.</p>{{end}}

@@ -157,6 +157,26 @@ func (s *Server) accept(ctx context.Context, tx pgx.Tx, x *exchangeRequest) (_ *
 	return resp, nil, err
 }
 
+// reachable lists the agents that could end up with some of these permissions:
+// those the last agent in the chain may delegate to, those they may delegate to,
+// and so on. The consent page shows them, so follow the rules of checkDelegation.
+func (s *Server) reachable(chain []*Client, resource string, scopes []string) []*Client {
+	if len(chain) >= token.MaxDepth {
+		return nil
+	}
+	var out []*Client
+	for _, id := range chain[len(chain)-1].DelegatesTo {
+		to := s.cfg.client(id)
+		passed := slices.DeleteFunc(slices.Clone(scopes), func(sc string) bool { return !slices.Contains(to.Allowed[resource], sc) })
+		if len(passed) == 0 || slices.Contains(chain, to) {
+			continue
+		}
+		out = append(out, to)
+		out = append(out, s.reachable(append(slices.Clip(chain), to), resource, passed)...)
+	}
+	return out
+}
+
 // checkDelegation applies the rules both steps share. They run twice because
 // the sub-agent may ask for less than it was offered, never for more.
 func (s *Server) checkDelegation(x *exchangeRequest, to *Client) error {

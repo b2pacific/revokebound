@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/b2pacific/revokebound/revocation"
 )
@@ -99,11 +100,15 @@ func (s *Server) revokeFromPage(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, http.StatusUnauthorized, "You are no longer logged in.")
 		return
 	}
+	var g grant
 	err = pgx.BeginFunc(r.Context(), s.pool, func(tx pgx.Tx) error {
-		var g grant
-		// Only the user's own grants. Comparing as text avoids an error on junk.
-		if err := tx.QueryRow(r.Context(), "SELECT "+grantColumns+" FROM grants g WHERE g.id::text = $1 AND g.user_id = $2",
-			r.PostForm.Get("grant"), ses.userID).Scan(g.fields()...); err != nil {
+		var id pgtype.UUID
+		if id.Scan(r.PostForm.Get("grant")) != nil {
+			return pgx.ErrNoRows
+		}
+		// Only the user's own grants.
+		if err := tx.QueryRow(r.Context(), "SELECT "+grantColumns+" FROM grants g WHERE g.id = $1 AND g.user_id = $2",
+			id, ses.userID).Scan(g.fields()...); err != nil {
 			return err
 		}
 		return s.revoke(r.Context(), tx, &g, "revoked by the user")
@@ -116,6 +121,6 @@ func (s *Server) revokeFromPage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.deliverNow(r.Context())
+	s.deliverNow(r.Context(), g.id)
 	http.Redirect(w, r, grantsPath, http.StatusSeeOther)
 }

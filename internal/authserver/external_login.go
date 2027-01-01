@@ -49,12 +49,7 @@ func (e *externalLogin) discover(ctx context.Context) (*oidc.Provider, *oauth2.C
 }
 
 func (s *Server) flowCookie(value string, maxAge int) *http.Cookie {
-	name := "external_login"
-	if s.https() {
-		name = "__Host-external_login"
-	}
-	return &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, //nolint:gosec // Secure is off only for a loopback issuer
-		HttpOnly: true, Secure: s.https(), SameSite: http.SameSiteLaxMode}
+	return s.cookie("external_login", value, maxAge)
 }
 
 // externalStart sends the browser to the provider.

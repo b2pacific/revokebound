@@ -22,8 +22,8 @@ server.
 **Limits on a child.** Its permissions must be within what the parent's token
 holds *and* what the sub-agent may ever have. Asking for more is an error, not
 silently trimmed. Its life ends with the parent's. At most four actors, no loops,
-and only to agents on the parent's `delegates_to` list, which the consent page
-shows.
+and only to agents on the parent's `delegates_to` list. The consent page names
+every agent that can be reached this way, not only the first.
 
 **Lineage.** Each grant stores the IDs of all its ancestors, and it is alive
 only if all of them are. Revoking one row therefore ends the whole subtree in

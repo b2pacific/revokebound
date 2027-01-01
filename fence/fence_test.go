@@ -104,6 +104,41 @@ func TestRevocationAbortsARunningWrite(t *testing.T) {
 	}
 }
 
+// The writes that a revocation must stop can hold every connection of the pool.
+func TestRevocationDoesNotWaitForAFreeConnection(t *testing.T) {
+	f, ctx := newFence(t, ""), t.Context()
+	n := int(f.Pool.Config().MaxConns)
+	started, resume, results := make(chan struct{}, n), make(chan struct{}), make(chan error, n)
+	for range n {
+		go func() {
+			results <- f.Write(ctx, authority(time.Minute, "g"), func(tx pgx.Tx) error {
+				err := insert(ctx)(tx)
+				started <- struct{}{}
+				<-resume
+				return err
+			})
+		}()
+	}
+	for range n {
+		<-started
+	}
+	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err := f.Close(limited, revocation.Event{Grant: "g", RevokedAt: time.Now()})
+	close(resume)
+	if err != nil {
+		t.Errorf("Close waited for the writes it must stop: %v", err)
+	}
+	for range n {
+		if err := <-results; !errors.Is(err, fence.ErrRevoked) {
+			t.Errorf("err = %v, want ErrRevoked", err)
+		}
+	}
+	if n := count(t, f); n != 0 {
+		t.Errorf("%d rows were saved", n)
+	}
+}
+
 // slowCommit makes PostgreSQL pause inside COMMIT, after our check. That
 // stretches the only gap in which a write could still slip past a revocation.
 const slowCommit = `

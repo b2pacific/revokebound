@@ -96,6 +96,38 @@ func TestAuditChainGrowsAndStaysValid(t *testing.T) {
 	}
 }
 
+func TestLateAuditEventsAreSealed(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	if _, err := h.pool.Exec(ctx, "ALTER TABLE audit_events ALTER COLUMN id RESTART WITH 1000000"); err != nil {
+		t.Fatal(err)
+	}
+	h.approve("notes:read")
+	h.seal()
+	sealed := func(id int) (yes bool) {
+		t.Helper()
+		if err := h.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM audit_chain WHERE event_id = $1)", id).Scan(&yes); err != nil {
+			t.Fatal(err)
+		}
+		return yes
+	}
+	const recent, old = 1000000 - sealWindow/2, 1000000 - 2*sealWindow
+	if _, err := h.pool.Exec(ctx, "INSERT INTO audit_events (id, at, event) OVERRIDING SYSTEM VALUE VALUES ($1, $3, 'x'), ($2, $3, 'x')",
+		recent, old, h.now); err != nil {
+		t.Fatal(err)
+	}
+	h.seal()
+	if !sealed(recent) || sealed(old) {
+		t.Errorf("each second: recent %v, old %v; want only the recent one", sealed(recent), sealed(old))
+	}
+	if err := h.SealLateAudit(ctx); err != nil || !sealed(old) {
+		t.Errorf("the rare run left the old event out, %v", err)
+	}
+	if _, err := h.VerifyAudit(ctx, nil); err != nil {
+		t.Error(err)
+	}
+}
+
 func (h *harness) sendEvents(party string, events any) int {
 	h.t.Helper()
 	raw, err := json.Marshal(events)

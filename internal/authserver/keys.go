@@ -202,12 +202,8 @@ func createKey(ctx context.Context, tx pgx.Tx, kek []byte, now, activeFrom time.
 	if err != nil {
 		return err
 	}
-	public, err := json.Marshal(key.Public())
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO signing_keys (kid, public_jwk, private_jwe, created_at, active_from)
-		VALUES ($1, $2, $3, $4, $5)`, key.KeyID, public, sealed, now, activeFrom)
+	_, err = tx.Exec(ctx, `INSERT INTO signing_keys (kid, private_jwe, created_at, active_from)
+		VALUES ($1, $2, $3, $4)`, key.KeyID, sealed, now, activeFrom)
 	return err
 }
 

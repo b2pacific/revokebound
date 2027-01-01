@@ -25,15 +25,59 @@ var absentUserHash = func() []byte {
 	return h
 }()
 
+// seedUsers makes the local accounts match the configuration. An account that is
+// no longer there loses its password, its sessions and every agent acting for it.
 func (s *Server) seedUsers(ctx context.Context) error {
-	for _, u := range s.cfg.Users {
-		if _, err := s.pool.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)
-			ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash`,
-			u.ID, u.Username, u.PasswordHash); err != nil {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('revokebound users', 0))"); err != nil {
+			return err // servers that start together take turns
+		}
+		// Free every local username first, so that one can go to another account.
+		if _, err := tx.Exec(ctx, "UPDATE users SET username = 'local:' || id WHERE password_hash <> ''"); err != nil {
 			return err
 		}
-	}
-	return nil
+		ids := []string{} // not nil: "<> ALL (NULL)" would match no account
+		for _, u := range s.cfg.Users {
+			if _, err := tx.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)
+				ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash`,
+				u.ID, u.Username, u.PasswordHash); err != nil {
+				return err
+			}
+			ids = append(ids, u.ID)
+		}
+		// Users who log in elsewhere have no password, so they are left alone.
+		rows, err := tx.Query(ctx, "UPDATE users SET password_hash = '' WHERE password_hash <> '' AND id <> ALL ($1) RETURNING id", ids)
+		if err != nil {
+			return err
+		}
+		removed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(removed) == 0 {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = ANY ($1)", removed); err != nil {
+			return err
+		}
+		// Ending the grants that came from the user ends all below them.
+		rows, err = tx.Query(ctx, "SELECT "+grantColumns+` FROM grants g
+			WHERE g.user_id = ANY ($1) AND g.expires_at > $2 AND cardinality(g.lineage) = 1`, removed, s.now())
+		if err != nil {
+			return err
+		}
+		grants, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*grant, error) {
+			var g grant
+			err := row.Scan(g.fields()...)
+			return &g, err
+		})
+		if err != nil {
+			return err
+		}
+		for _, g := range grants {
+			if err := s.revoke(ctx, tx, g, "the user was removed"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +104,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := r.PostForm.Get("username")
-	allowed, err := s.countLoginAttempt(r.Context(), username)
+	counter, known, err := s.loginCounter(r, username)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	allowed, err := s.countLoginAttempt(r.Context(), counter)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -83,7 +132,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusUnauthorized, "login", s.loginView(next, true))
 		return
 	}
-	if _, err := s.pool.Exec(r.Context(), "DELETE FROM login_attempts WHERE username_hash = $1", hashSecret(username)); err != nil {
+	if _, err := s.pool.Exec(r.Context(), "DELETE FROM login_attempts WHERE username_hash = $1", counter); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -91,21 +140,58 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	if !known {
+		if err := s.rememberBrowser(w, r, userID); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
 	http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // safeNext allows /authorize only
 }
 
-// countLoginAttempt reports whether a username may be tried again. It counts
-// before the password is checked, so parallel guesses cannot slip past.
+// loginCounter says what a login attempt counts against: the browser if this user
+// has logged in with it before, and otherwise the username.
 //
-// The price is that a stranger can lock a user out for a while. Limiting by
-// address instead would need to trust proxy headers and is easy to spread out.
-func (s *Server) countLoginAttempt(ctx context.Context, username string) (bool, error) {
+// So a stranger can lock a user out for a while, but not of a browser the user
+// knows. Limiting by address instead would need to trust proxy headers and is
+// easy to spread out.
+func (s *Server) loginCounter(r *http.Request, username string) (counter []byte, known bool, err error) {
+	cookie, err := r.Cookie(s.cookie(knownBrowserCookie, "", 0).Name)
+	if err != nil {
+		return hashSecret(username), false, nil // no cookie
+	}
+	browser := hashSecret(cookie.Value)
+	err = s.pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM known_browsers b JOIN users u ON u.id = b.user_id
+		WHERE b.token_hash = $1 AND u.username = $2 AND b.expires_at > $3)`, browser, username, s.now()).Scan(&known)
+	if !known {
+		return hashSecret(username), false, err
+	}
+	return browser, true, nil
+}
+
+// rememberBrowser marks a browser as known for a user.
+//
+// shortcut: one user per browser, so users who share one take each other's place;
+// keep several cookies if that matters.
+func (s *Server) rememberBrowser(w http.ResponseWriter, r *http.Request, userID string) error {
+	secret, hash := newSecret()
+	if _, err := s.pool.Exec(r.Context(), "INSERT INTO known_browsers (token_hash, user_id, expires_at) VALUES ($1, $2, $3)",
+		hash, userID, s.now().Add(knownBrowserTTL)); err != nil {
+		return err
+	}
+	http.SetCookie(w, s.cookie(knownBrowserCookie, secret, int(knownBrowserTTL.Seconds())))
+	return nil
+}
+
+// countLoginAttempt reports whether another attempt is allowed. It counts before
+// the password is checked, so parallel guesses cannot slip past.
+func (s *Server) countLoginAttempt(ctx context.Context, counter []byte) (bool, error) {
 	var attempts int
 	err := s.pool.QueryRow(ctx, `INSERT INTO login_attempts AS a (username_hash, attempts, window_ends) VALUES ($1, 1, $3)
 		ON CONFLICT (username_hash) DO UPDATE SET
 			attempts = CASE WHEN a.window_ends <= $2 THEN 1 ELSE a.attempts + 1 END,
 			window_ends = CASE WHEN a.window_ends <= $2 THEN $3 ELSE a.window_ends END
-		RETURNING attempts`, hashSecret(username), s.now(), s.now().Add(loginWindow)).Scan(&attempts)
+		RETURNING attempts`, counter, s.now(), s.now().Add(loginWindow)).Scan(&attempts)
 	return attempts <= maxLoginAttempts, err
 }
 
@@ -115,15 +201,30 @@ func safeNext(next string) bool {
 	return next == grantsPath || next == activityPath || strings.HasPrefix(next, "/authorize?")
 }
 
-// checkPassword returns the user's ID, or "" if the credentials are wrong.
+// checkPassword returns the user's ID, or "" if the credentials are wrong. It
+// takes as long for every username, so that the time does not tell which exist.
 func (s *Server) checkPassword(ctx context.Context, username, password string) (string, error) {
 	var id string
 	var hash []byte
 	err := s.pool.QueryRow(ctx, "SELECT id, password_hash FROM users WHERE username = $1", username).Scan(&id, &hash)
-	if errors.Is(err, pgx.ErrNoRows) {
-		id, hash = "", absentUserHash
-	} else if err != nil {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
+	}
+	cost, err := bcrypt.Cost(hash)
+	if err != nil { // unknown, or no local login
+		id, hash, cost = "", absentUserHash, bcrypt.DefaultCost
+	}
+	strongest := bcrypt.DefaultCost
+	for _, u := range s.cfg.Users {
+		c, _ := bcrypt.Cost([]byte(u.PasswordHash)) // 0 for an invalid hash
+		strongest = max(strongest, c)
+	}
+	// Each cost takes twice as long as the one below it. So one more hash at each
+	// cost, from this one up to the strongest, adds exactly the missing time.
+	for ; cost < strongest; cost++ {
+		if _, err := bcrypt.GenerateFromPassword([]byte("unused"), cost); err != nil {
+			return "", err
+		}
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
 		return "", nil
@@ -143,11 +244,31 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID str
 	if err := s.audit(r.Context(), s.pool, auditEvent{event: "login.succeeded", userID: userID}); err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is off only for a loopback issuer
-		Name: s.cookieName(), Value: secret, Path: "/", MaxAge: int(sessionTTL.Seconds()),
-		HttpOnly: true, Secure: s.https(), SameSite: http.SameSiteLaxMode,
-	})
+	http.SetCookie(w, s.cookie(sessionCookie, secret, int(sessionTTL.Seconds())))
 	return nil
+}
+
+// logout ends the browser's session, and with it every request that still waits
+// for an answer there. Agents that were approved keep their access.
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(s.cookie(sessionCookie, "", 0).Name); err == nil {
+		err := pgx.BeginFunc(r.Context(), s.pool, func(tx pgx.Tx) error {
+			var userID string
+			err := tx.QueryRow(r.Context(), "DELETE FROM sessions WHERE token_hash = $1 RETURNING user_id", hashSecret(cookie.Value)).Scan(&userID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // already logged out
+			}
+			if err != nil {
+				return err
+			}
+			return s.audit(r.Context(), tx, auditEvent{event: "logout", userID: userID})
+		})
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
+	http.Redirect(w, r, "/login?"+url.Values{"next": {grantsPath}}.Encode(), http.StatusSeeOther)
 }
 
 func (s *Server) https() bool {
@@ -155,13 +276,19 @@ func (s *Server) https() bool {
 	return err == nil && u.Scheme == "https"
 }
 
-// cookieName uses the __Host- prefix where browsers allow it, which stops
-// sibling subdomains from planting a session.
-func (s *Server) cookieName() string {
+const (
+	sessionCookie      = "session"
+	knownBrowserCookie = "known_browser"
+)
+
+// cookie uses the __Host- prefix where browsers allow it, which stops sibling
+// subdomains from planting a cookie.
+func (s *Server) cookie(name, value string, maxAge int) *http.Cookie {
 	if s.https() {
-		return "__Host-session"
+		name = "__Host-" + name
 	}
-	return "session"
+	return &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, //nolint:gosec // Secure is off only for a loopback issuer
+		HttpOnly: true, Secure: s.https(), SameSite: http.SameSiteLaxMode}
 }
 
 type session struct {
@@ -172,7 +299,7 @@ type session struct {
 
 // currentSession returns the browser's session, or nil.
 func (s *Server) currentSession(r *http.Request) (*session, error) {
-	cookie, err := r.Cookie(s.cookieName())
+	cookie, err := r.Cookie(s.cookie(sessionCookie, "", 0).Name)
 	if err != nil {
 		return nil, nil // no cookie means no session
 	}

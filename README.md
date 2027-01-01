@@ -22,7 +22,7 @@ that permission can change anything any more**. From `make demo`:
 
 ```
 8. The assistant starts a digest, which takes three seconds. The user revokes it halfway
-  the user's page says: Revoked. Notes confirmed at 09:17:20 that nothing can be changed under this permission any more.
+  the user's page says: Revoked. Notes confirmed at 09:17:20 UTC that nothing can be changed under this permission any more.
   the digest tool said: access was revoked, so nothing was saved
 
 9. Both agents try again: refused, although the user revoked only the assistant
@@ -62,6 +62,16 @@ make demo-down       # stop, and delete the demo's data and secrets
 ```
 
 No LLM API key is needed. Keys and passwords are generated on the first run.
+
+Without `make`, for example on Windows, run the same with Docker directly. For the
+other demos, replace the last word `demo` in the second line by `demo browser` or
+`demo injection`; for `demo browser`, get alice's password with `demo password`.
+
+```sh
+docker compose up --build --detach --wait authserver notes
+docker compose run --rm demo
+docker compose --profile demo --profile llm down --volumes  # stop and delete
+```
 
 To let Claude read the planted note instead, run one of these. Both send the
 demo's fake notes to Anthropic.
