@@ -32,8 +32,11 @@ const (
 	maxFormBytes   = 32 << 10
 
 	maxLoginAttempts = 10 // per window, for each username and each known browser
-	loginWindow      = 15 * time.Minute
-	knownBrowserTTL  = 90 * 24 * time.Hour
+	// maxAddressFailures is per window and address. People behind one address, such
+	// as an office, share it, so it is higher.
+	maxAddressFailures = 50
+	loginWindow        = 15 * time.Minute
+	knownBrowserTTL    = 90 * 24 * time.Hour
 )
 
 // Server is the authorization server.

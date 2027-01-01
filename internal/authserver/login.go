@@ -115,7 +115,28 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	allowed, err := s.countLoginAttempt(r.Context(), counter)
+	// One password tried on many usernames stays below the limit for each of them.
+	// Known browsers are left out, so that a neighbour cannot lock them out.
+	var address []byte
+	if !known {
+		if addr, ok := s.clientAddr(r); ok {
+			address = addressCounter(addr)
+		} else {
+			s.log.WarnContext(r.Context(), "cannot limit failed logins by address; set trusted_proxies")
+		}
+	}
+	if address != nil {
+		allowed, err := s.countLoginAttempt(r.Context(), address, maxAddressFailures)
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		if !allowed {
+			s.errorPage(w, r, http.StatusTooManyRequests, "Too many failed logins from your network. Try again in 15 minutes.")
+			return
+		}
+	}
+	allowed, err := s.countLoginAttempt(r.Context(), counter, maxLoginAttempts)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -151,6 +172,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	// Only failures count against an address. Taking back just this one keeps
+	// somebody with an account from clearing the others.
+	if _, err := s.pool.Exec(r.Context(), "UPDATE login_attempts SET attempts = attempts - 1 WHERE username_hash = $1 AND attempts > 0", address); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	if !known {
 		if err := s.rememberBrowser(w, r, userID); err != nil {
 			s.serverError(w, r, err)
@@ -164,8 +191,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // has logged in with it before, and otherwise the username.
 //
 // So a stranger can lock a user out for a while, but not of a browser the user
-// knows. Limiting by address instead would need to trust proxy headers and is
-// easy to spread out.
+// knows. The limit by address comes on top, because guesses are easy to spread
+// over many addresses.
 func (s *Server) loginCounter(r *http.Request, username string) (counter []byte, known bool, err error) {
 	cookie, err := r.Cookie(s.cookie(knownBrowserCookie, "", 0).Name)
 	if err != nil {
@@ -196,14 +223,14 @@ func (s *Server) rememberBrowser(w http.ResponseWriter, r *http.Request, userID 
 
 // countLoginAttempt reports whether another attempt is allowed. It counts before
 // the password is checked, so parallel guesses cannot slip past.
-func (s *Server) countLoginAttempt(ctx context.Context, counter []byte) (bool, error) {
+func (s *Server) countLoginAttempt(ctx context.Context, counter []byte, limit int) (bool, error) {
 	var attempts int
 	err := s.pool.QueryRow(ctx, `INSERT INTO login_attempts AS a (username_hash, attempts, window_ends) VALUES ($1, 1, $3)
 		ON CONFLICT (username_hash) DO UPDATE SET
 			attempts = CASE WHEN a.window_ends <= $2 THEN 1 ELSE a.attempts + 1 END,
 			window_ends = CASE WHEN a.window_ends <= $2 THEN $3 ELSE a.window_ends END
 		RETURNING attempts`, counter, s.now(), s.now().Add(loginWindow)).Scan(&attempts)
-	return attempts <= maxLoginAttempts, err
+	return attempts <= limit, err
 }
 
 // safeNext allows a return to our own pages only, so that login cannot

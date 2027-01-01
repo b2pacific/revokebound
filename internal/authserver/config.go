@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -37,6 +38,10 @@ type Config struct {
 	// to ask again, from 5 minutes to 30 days. The default is an hour. A lower
 	// value does not shorten what users already approved.
 	MaxGrantMinutes int `json:"max_grant_minutes,omitempty"`
+	// TrustedProxies are the addresses of our own reverse proxies, such as
+	// "10.0.0.0/8". Only they are believed about where a request came from. Set it
+	// behind a proxy, or failed logins cannot be limited by address.
+	TrustedProxies []netip.Prefix `json:"trusted_proxies,omitempty"`
 	// ExternalLogin adds login through an OpenID Connect provider.
 	ExternalLogin *ExternalLogin `json:"external_login,omitempty"`
 }
@@ -161,6 +166,11 @@ func (c *Config) validate() error {
 	errs = append(errs, c.checkScopes("unregistered clients", c.UnregisteredScopes))
 	if m := c.MaxGrantMinutes; m != 0 && (m < int(minGrantTTL/time.Minute) || m > int(maxGrantTTL/time.Minute)) {
 		errs = append(errs, fmt.Errorf("max_grant_minutes must be from %d to %d", minGrantTTL/time.Minute, maxGrantTTL/time.Minute))
+	}
+	for _, p := range c.TrustedProxies {
+		if !p.IsValid() || p.Bits() == 0 {
+			errs = append(errs, fmt.Errorf("trusted proxy %q would let anyone make up an address", p))
+		}
 	}
 	if c.UnregisteredPublic && len(c.UnregisteredScopes) == 0 {
 		errs = append(errs, errors.New("unregistered_public needs unregistered_scopes"))

@@ -40,7 +40,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Agent delegating too widely | Only to agents on its list; consent names everyone who can be reached; never more than it holds | The agent chooses among them without asking again |
 | Late revocation | Every call asks the authorization server; no answer means no access | See "What revocation guarantees" |
 | Audit tampering | Append-only triggers, hash chain, checkpoints in the server log | Whoever controls the database can rewrite everything after the last checkpoint kept elsewhere |
-| Password guessing | bcrypt, 10 attempts per username in 15 minutes, counted apart for a browser the user logged in with in the last 90 days | A stranger can lock a user out of any other browser for 15 minutes; one guess against many usernames is not limited |
+| Password guessing | bcrypt, 10 attempts per username in 15 minutes, counted apart for a browser the user logged in with in the last 90 days. Also 50 failures per address (IPv6: per /64), for other browsers | A stranger can lock a user out of any other browser for 15 minutes, and so can someone on the same network; guesses spread over many addresses. Behind a proxy, the limit by address needs `trusted_proxies` |
 
 ## What revocation guarantees
 
