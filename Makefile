@@ -44,7 +44,7 @@ bench:
 		go test -run '^$$' -bench . -benchtime 300x ./internal/e2e; \
 	go test -run '^$$' -bench . ./resource
 
-.PHONY: demo demo-injection demo-llm demo-claude-code demo-browser demo-audit demo-down
+.PHONY: demo demo-injection demo-llm demo-claude-code demo-browser demo-connect demo-audit demo-down
 
 ## Build and start everything, then play the scenario with a scripted user.
 demo:
@@ -56,6 +56,17 @@ demo-browser:
 	docker compose up --build --detach --wait authserver notes
 	@echo "Password for alice: $$(docker compose run --rm demo password)"
 	docker compose run --rm demo browser
+
+## Let your own MCP client, such as Claude Code or VS Code, connect to the notes
+## server. If you ran another demo with an older version, run demo-down first.
+demo-connect:
+	DEMO_CONFIG=config-open.json DEMO_ALLOW_BEARER=true docker compose up --build --detach --wait authserver notes
+	@echo "Password for alice: $$(docker compose run --rm --no-deps demo password)"
+	@echo "MCP server to add to your client: http://localhost:9401/mcp"
+	@echo "For Claude Code:"
+	@echo "  claude mcp add --transport http revokebound-notes http://localhost:9401/mcp"
+	@echo "  claude mcp login revokebound-notes"
+	@echo "See and revoke its access: http://localhost:9400/grants"
 
 ## An agent that obeys instructions planted in a note, with and without write access.
 demo-injection:

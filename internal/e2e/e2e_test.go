@@ -122,7 +122,7 @@ func newSystem(t testing.TB) *system {
 	}
 	in := &resource.Introspector{Issuer: issuer, Resource: notesID, URL: issuer + "/introspect", Key: notesKey}
 	outbox := &audit.Outbox{Pool: pool, Issuer: issuer, Resource: notesID, URL: issuer + "/audit", Key: notesKey}
-	if notesHTTP.Config.Handler, err = notes.Handler(pool, v, in, outbox, log); err != nil {
+	if notesHTTP.Config.Handler, err = notes.Handler(pool, v, in, outbox, false, log); err != nil {
 		t.Fatal(err)
 	}
 	notesHTTP.Start()

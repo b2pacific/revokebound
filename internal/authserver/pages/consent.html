@@ -8,6 +8,8 @@
 {{if .Client.Unregistered}}<p class="error" role="alert">This agent is not registered here. It calls itself
 "{{.Client.Name}}", and only <strong>{{.Client.Host}}</strong> vouches for that. Approve only if you were just
 using something from that site.</p>{{end}}
+{{if .Unproven}}<p class="error" role="alert">Your answer goes to a program on your computer. We cannot check which
+program that is, and any of them could use this name. Approve only if you just started this yourself.</p>{{end}}
 {{template "account.html" .Username}}
 <p>If you approve, this agent can do the
 following in <strong>{{.Resource.Name}}</strong> for the next {{.Minutes}} minutes:</p>

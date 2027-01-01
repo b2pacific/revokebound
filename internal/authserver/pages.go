@@ -33,6 +33,7 @@ type consentView struct {
 	RequestID    string
 	Username     string
 	Client       *Client
+	Unproven     bool // any program on the user's computer could be asking
 	RedirectHost string
 	Resource     *Resource
 	Scopes       []*Scope

@@ -39,7 +39,7 @@ services:
     command: ["/authserver"]
     environment:
       LISTEN_ADDR: ":9400"
-      CONFIG_FILE: /run/secrets-app/config.json
+      CONFIG_FILE: /run/secrets-app/${DEMO_CONFIG:-config.json}
       DATABASE_URL_FILE: /run/secrets-app/database_url
       KEY_ENCRYPTION_KEY_FILE: /run/secrets-app/key_encryption_key
     volumes: ["secrets-authserver:/run/secrets-app:ro"]
@@ -63,6 +63,7 @@ services:
       DATABASE_URL_FILE: /run/secrets-app/database_url
       RESOURCE_KEY_FILE: /run/secrets-app/key.jwk
       SEED_OWNER: user-alice
+      ALLOW_BEARER: ${DEMO_ALLOW_BEARER:-false}
     volumes: ["secrets-notes:/run/secrets-app:ro"]
     read_only: true
     cap_drop: [ALL]

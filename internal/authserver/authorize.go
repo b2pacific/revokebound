@@ -56,7 +56,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectURI := q.Get("redirect_uri")
-	if len(q["redirect_uri"]) != 1 || !slices.Contains(client.RedirectURIs, redirectURI) {
+	if len(q["redirect_uri"]) != 1 || !client.mayRedirect(redirectURI) {
 		s.errorPage(w, r, http.StatusBadRequest, "The agent asked to send you to an address it has not registered.")
 		return
 	}
@@ -85,7 +85,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := consentView{RequestID: requestID, Username: ses.username, Client: client, Resource: req.resource,
-		RedirectHost: target.Host, Minutes: int(grantTTL / time.Minute)}
+		RedirectHost: target.Host, Minutes: int(grantTTL / time.Minute),
+		Unproven: client.Public && isLoopback(target.Hostname())}
 	for _, name := range req.scopes {
 		view.Scopes = append(view.Scopes, req.resource.scope(name))
 	}
@@ -134,6 +135,15 @@ func (s *Server) parseAuthRequest(q url.Values, client *Client) (*authRequest, *
 	scopes = slices.Compact(scopes)
 	if len(scopes) == 0 {
 		return nil, badRequest("invalid_scope", "name the permissions the task needs")
+	}
+	// An unregistered agent asks for all that the MCP server lists, because it
+	// cannot know what this server lets it have. It gets the part that it may.
+	if client.Unregistered {
+		if allowed := slices.DeleteFunc(slices.Clone(scopes), func(name string) bool {
+			return resource.scope(name) != nil && !slices.Contains(client.Allowed[resource.ID], name)
+		}); len(allowed) > 0 {
+			scopes = allowed
+		}
 	}
 	for _, name := range scopes {
 		if resource.scope(name) == nil || !slices.Contains(client.Allowed[resource.ID], name) {

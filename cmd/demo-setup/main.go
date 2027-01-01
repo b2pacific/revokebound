@@ -82,7 +82,7 @@ func run(root string) error {
 	if _, err := rand.Read(kek); err != nil {
 		return err
 	}
-	config, err := json.MarshalIndent(authserver.Config{
+	cfg := authserver.Config{
 		Issuer: "http://localhost:9400",
 		Resources: []authserver.Resource{{ID: notesID, Name: "Notes", Keys: notesKeys, EventsURL: "http://localhost:9401" + revocation.Path, Scopes: []authserver.Scope{
 			{Name: notes.ScopeRead, Description: "Read all your notes"},
@@ -94,7 +94,16 @@ func run(root string) error {
 			DelegatesTo:  []string{"researcher"}},
 			{ID: "researcher", Name: "Research Helper", Keys: subKeys, Allowed: map[string][]string{notesID: {notes.ScopeRead}}}},
 		Users: []authserver.User{{ID: "user-alice", Username: "alice", PasswordHash: string(hash)}},
-	}, "", "  ")
+	}
+	config, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	// The same server, open to MCP clients that nobody registered.
+	cfg.UnregisteredScopes = map[string][]string{notesID: {notes.ScopeRead, notes.ScopeWrite}}
+	cfg.UnregisteredPublic = true
+	cfg.Resources[0].AllowBearer = true
+	openConfig, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -115,6 +124,7 @@ func run(root string) error {
 		{"user", "password", userPW, serviceUID},
 		{"authserver", "database_url", dsn("auth", authPW), serviceUID},
 		{"authserver", "key_encryption_key", base64.StdEncoding.EncodeToString(kek), serviceUID},
+		{"authserver", "config-open.json", string(openConfig), serviceUID},
 		{"authserver", "config.json", string(config), serviceUID}, // last: it marks completion
 	}
 	for _, f := range files {

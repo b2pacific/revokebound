@@ -63,7 +63,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	in := &resource.Introspector{Issuer: issuer, Resource: id, URL: issuer + "/introspect", Key: key, Client: client}
 	outbox := &audit.Outbox{Pool: pool, Issuer: issuer, Resource: id, URL: issuer + "/audit", Key: key, Client: client}
-	h, err := notes.Handler(pool, v, in, outbox, log)
+	h, err := notes.Handler(pool, v, in, outbox, os.Getenv("ALLOW_BEARER") == "true", log)
 	if err != nil {
 		return err
 	}

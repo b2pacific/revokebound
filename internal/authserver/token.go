@@ -143,7 +143,7 @@ func (s *Server) exchangeCode(ctx context.Context, client *Client, form url.Valu
 		if resp, err = s.mint(ctx, tx, &g, jkt, ""); err != nil {
 			return err
 		}
-		resp.RefreshToken, err = newRefreshToken(ctx, tx, g.id)
+		resp.RefreshToken, err = newRefreshToken(ctx, tx, client, g.id, jkt)
 		return err
 	})
 	if err != nil {
