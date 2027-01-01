@@ -24,7 +24,7 @@ import (
 
 const (
 	accessTokenTTL = 5 * time.Minute
-	grantTTL       = time.Hour
+	grantTTL       = time.Hour // unless the user chooses another, see duration.go
 	codeTTL        = time.Minute
 	handOffTTL     = time.Minute
 	requestTTL     = 10 * time.Minute // time to log in and decide

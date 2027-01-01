@@ -17,7 +17,7 @@ your permission on to. <a href="/activity">See what they did</a></p>
   {{if .Active}}
   <form method="post" action="/grants">
     <input type="hidden" name="grant" value="{{.ID}}">
-    <button>Revoke</button> <span class="note">Ends by itself at {{.Expires.UTC.Format "15:04 UTC"}}</span>
+    <button>Revoke</button> <span class="note">Ends by itself {{.Ends}}</span>
   </form>
   {{else if .Revoked}}
     {{if .Revoked.Confirmed.IsZero}}

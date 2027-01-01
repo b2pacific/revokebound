@@ -12,7 +12,7 @@ using something from that site.</p>{{end}}
 program that is, and any of them could use this name. Approve only if you just started this yourself.</p>{{end}}
 {{template "account.html" .Username}}
 <p>If you approve, this agent can do the
-following in <strong>{{.Resource.Name}}</strong> for the next {{.Minutes}} minutes:</p>
+following in <strong>{{.Resource.Name}}</strong>:</p>
 <form method="post" action="/consent">
   <input type="hidden" name="request" value="{{.RequestID}}">
   <fieldset>
@@ -22,6 +22,11 @@ following in <strong>{{.Resource.Name}}</strong> for the next {{.Minutes}} minut
       {{.Description}}{{if .Writes}} <span class="changes">(makes changes)</span>{{end}}</label>
     {{end}}
   </fieldset>
+  <label>For how long?
+    <select name="minutes">
+      {{range .Durations}}<option value="{{.Minutes}}"{{if .Usual}} selected{{end}}>{{.Text}}</option>
+      {{end}}</select></label>
+  <p class="note">After that, it has to ask you again. You can <a href="/grants" target="_blank">revoke it</a> at any time.</p>
   {{if .Delegates}}<p>Some or all of this may be passed on to:
   {{range $i, $name := .Delegates}}{{if $i}}, {{end}}<strong>{{$name}}</strong>{{end}}.</p>{{end}}
   <p class="note">The agent chooses when to use these permissions, without asking again. An agent can be

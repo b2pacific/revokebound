@@ -37,14 +37,18 @@ func (s *Server) grantsPage(w http.ResponseWriter, r *http.Request) {
 	}{ses.username, views})
 }
 
-// userGrants lists a user's grants of the last few hours, children below their
-// parents.
+// recentlyEnded is how long a grant stays on the page after it ended.
+const recentlyEnded = time.Hour
+
+// userGrants lists a user's grants that are active or ended recently, children
+// below their parents.
 func (s *Server) userGrants(ctx context.Context, userID string) ([]grantView, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+grantColumns+`, g.revoked_at, e.acknowledged_at,
 			(SELECT bool_and(l.revoked_at IS NULL AND l.expires_at > $2) FROM grants l WHERE l.id = ANY(g.lineage))
 		FROM grants g JOIN grants root ON root.id = g.lineage[1] LEFT JOIN revocation_events e ON e.grant_id = g.id
 		WHERE g.user_id = $1 AND root.expires_at > $3
-		ORDER BY root.created_at DESC, g.lineage`, userID, s.now(), s.now().Add(-grantTTL))
+			AND NOT EXISTS (SELECT 1 FROM grants l WHERE l.id = ANY(g.lineage) AND l.revoked_at <= $3)
+		ORDER BY root.created_at DESC, g.lineage`, userID, s.now(), s.now().Add(-recentlyEnded))
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +60,7 @@ func (s *Server) userGrants(ctx context.Context, userID string) ([]grantView, er
 			return v, err
 		}
 		v.ID, v.Agent, v.Resource = g.id, s.clientName(g.clientID), g.resource
-		v.Depth, v.Expires = len(g.lineage)-1, g.expiresAt
+		v.Depth, v.Ends = len(g.lineage)-1, endText(g.expiresAt, s.now())
 		if len(g.actors) > 1 {
 			v.Via = s.clientName(g.actors[1])
 		}

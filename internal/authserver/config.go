@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"golang.org/x/crypto/bcrypt"
@@ -32,6 +33,10 @@ type Config struct {
 	// key, as most MCP clients today. Nothing proves which program is asking, so
 	// the consent page warns. Most of them also need AllowBearer.
 	UnregisteredPublic bool `json:"unregistered_public,omitempty"`
+	// MaxGrantMinutes is the longest that users may let an agent act before it has
+	// to ask again, from 5 minutes to 30 days. The default is an hour. A lower
+	// value does not shorten what users already approved.
+	MaxGrantMinutes int `json:"max_grant_minutes,omitempty"`
 	// ExternalLogin adds login through an OpenID Connect provider.
 	ExternalLogin *ExternalLogin `json:"external_login,omitempty"`
 }
@@ -154,6 +159,9 @@ func (c *Config) validate() error {
 		errs = append(errs, c.checkScopes(fmt.Sprintf("client %q", cl.ID), cl.Allowed))
 	}
 	errs = append(errs, c.checkScopes("unregistered clients", c.UnregisteredScopes))
+	if m := c.MaxGrantMinutes; m != 0 && (m < int(minGrantTTL/time.Minute) || m > int(maxGrantTTL/time.Minute)) {
+		errs = append(errs, fmt.Errorf("max_grant_minutes must be from %d to %d", minGrantTTL/time.Minute, maxGrantTTL/time.Minute))
+	}
 	if c.UnregisteredPublic && len(c.UnregisteredScopes) == 0 {
 		errs = append(errs, errors.New("unregistered_public needs unregistered_scopes"))
 	}

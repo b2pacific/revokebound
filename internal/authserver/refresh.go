@@ -60,7 +60,9 @@ func (s *Server) refresh(ctx context.Context, client *Client, form url.Values, j
 		if err != nil {
 			return err
 		}
-		scopes := g.scopes
+		// The configuration may allow this agent less than when the user approved it.
+		allowed := slices.DeleteFunc(slices.Clone(g.scopes), func(sc string) bool { return !slices.Contains(client.Allowed[g.resource], sc) })
+		scopes := allowed
 		if form.Has("scope") {
 			scopes = strings.Fields(form.Get("scope"))
 		}
@@ -69,8 +71,8 @@ func (s *Server) refresh(ctx context.Context, client *Client, form url.Values, j
 			refusal = badRequest("invalid_grant", "the refresh token is invalid or its grant has ended")
 		case boundTo != "" && boundTo != jkt:
 			refusal = badRequest("invalid_grant", "the refresh token is bound to another DPoP key")
-		case len(scopes) == 0 || slices.ContainsFunc(scopes, func(sc string) bool { return !slices.Contains(g.scopes, sc) }):
-			refusal = badRequest("invalid_scope", "the user did not approve these permissions")
+		case len(scopes) == 0 || slices.ContainsFunc(scopes, func(sc string) bool { return !slices.Contains(allowed, sc) }):
+			refusal = badRequest("invalid_scope", "the user did not approve these permissions, or this agent may no longer have them")
 		default:
 			refusal = s.checkTarget(form, &g, jkt)
 		}

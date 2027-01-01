@@ -35,6 +35,7 @@ lost, a running write is cut off 10 seconds after its call began.
 ## What it does
 
 - **Consent:** a plain-language page where the user can untick permissions
+  and choose how long access lasts
 - **Tokens:** OAuth code flow with PKCE; five-minute access tokens that name the
   user, the agent, one MCP server and the scope, and are bound to the agent's key
   (DPoP)
