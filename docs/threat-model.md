@@ -22,7 +22,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 |---|---|---|
 | Stolen access token | Bound to the agent's DPoP key, one audience, 5 minutes | Servers that set `AllowBearer` accept unbound tokens from anyone |
 | Captured DPoP proof | Single use, one minute, tied to the token, method and URL | The body is not signed; TLS must protect it |
-| Stolen refresh token | Needs the client's private key as well | Theft of both |
+| Stolen refresh token | Needs the client's private key as well. For an agent without a key, it works once, and a second use revokes the grant | Theft of both. Without a key, the thief has access until the agent next refreshes or the grant ends |
 | Stolen authorization code | PKCE, client authentication, 1-minute life, single use; reuse revokes the grant | Running reads can finish |
 | Replayed client assertion | Issuer-only audience, single use | Theft of the agent's private key |
 | Forged token | Fixed algorithm, type, issuer and key checks; the authorization server must also know the token | Theft of the signing key allows false revocations |
@@ -30,6 +30,7 @@ The user's data behind MCP tools, and the user's authority to act on it.
 | Scope escalation | Limited by the client's ceiling, then by the user's choice; checked per tool | Scopes defined too broadly |
 | Consent phishing | Registered agents, exact redirect addresses, wording that is ours, session-bound requests | A user who approves without reading |
 | Self-published agent posing as another | Off by default; the host name and a warning are shown; redirects stay on its own origin | Look-alike domains |
+| Program on the user's computer posing as an agent without a key | Off by default; the consent page warns | A user who approves without reading |
 | Server tricked into calling internal addresses | Public addresses only, checked at connection time; no redirects | |
 | Clickjacking, cross-site requests | No framing, cross-origin posts refused | |
 | Malicious MCP server | Its tokens work nowhere else, and it lacks the agent's key | It can misuse what it receives |

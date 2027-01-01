@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,7 +25,8 @@ import (
 
 // An agent that is not registered can use an HTTPS URL as its client ID and
 // publish its metadata there (draft-ietf-oauth-client-id-metadata-document-03).
-// We accept only agents that authenticate with a key from an inline "jwks".
+// Agents authenticate with a key from an inline "jwks". Those that have none are
+// accepted only with Config.UnregisteredPublic.
 
 const (
 	documentTimeout  = 5 * time.Second
@@ -117,6 +119,9 @@ func (s *Server) client(ctx context.Context, id string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.Public && !s.cfg.UnregisteredPublic {
+		return nil, fmt.Errorf("%w: agents without a key are not accepted", errNoClient)
+	}
 	found := *c
 	found.Allowed = s.cfg.UnregisteredScopes
 	return &found, nil
@@ -199,13 +204,20 @@ func parseClientDocument(id string, body []byte) (*Client, error) {
 	if doc.AuthMethods == nil {
 		doc.AuthMethods = []string{doc.AuthMethod}
 	}
+	// An agent that can use a key must. Otherwise anyone could pose as it by
+	// leaving the key out.
+	withKey := slices.Contains(doc.AuthMethods, "private_key_jwt")
 	switch {
 	case doc.ID != id:
 		return refuse("client_id does not match its URL")
-	case doc.Secret != "" || !slices.Contains(doc.AuthMethods, "private_key_jwt"):
-		return refuse("the client must authenticate with private_key_jwt")
+	case doc.Secret != "" || !withKey && !slices.Contains(doc.AuthMethods, "none"):
+		return refuse("the client must authenticate with private_key_jwt, or not at all")
+	case !withKey:
+		doc.Keys = &jose.JSONWebKeySet{}
 	case doc.Keys == nil || len(doc.Keys.Keys) == 0 || doc.KeysURI != "" || !publicKeys(*doc.Keys):
 		return refuse("the client must publish its public keys inline, in jwks")
+	}
+	switch {
 	case doc.GrantTypes != nil && !slices.Contains(doc.GrantTypes, "authorization_code"):
 		return refuse("the client does not use the authorization code grant")
 	// Characters that print nothing include those that reverse text direction.
@@ -218,7 +230,8 @@ func parseClientDocument(id string, body []byte) (*Client, error) {
 			return refuse("redirect URIs must be on the client's own origin or a loopback address")
 		}
 	}
-	return &Client{ID: id, Name: doc.Name, RedirectURIs: doc.RedirectURIs, Keys: *doc.Keys, Unregistered: true}, nil
+	return &Client{ID: id, Name: doc.Name, RedirectURIs: doc.RedirectURIs, Keys: *doc.Keys,
+		Unregistered: true, Public: !withKey}, nil
 }
 
 // ownRedirect stops a client from sending a user, and a code, to a site that
@@ -230,6 +243,30 @@ func ownRedirect(id, uri string) bool {
 	c, err1 := url.Parse(id)
 	r, err2 := url.Parse(uri)
 	return err1 == nil && err2 == nil && (r.Scheme == c.Scheme && r.Host == c.Host || r.Scheme == "http" && isLoopback(r.Hostname()))
+}
+
+// mayRedirect reports whether a redirect URI is one the client registered. A
+// public client runs on the user's computer and listens on any free port, so for
+// it the port of a loopback address may differ (RFC 8252, section 7.3).
+func (c *Client) mayRedirect(uri string) bool {
+	if slices.Contains(c.RedirectURIs, uri) {
+		return true
+	}
+	u, err := url.Parse(uri)
+	if err != nil || !c.Public {
+		return false
+	}
+	if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+		return false
+	}
+	return slices.ContainsFunc(c.RedirectURIs, func(registered string) bool {
+		r, err := url.Parse(registered)
+		if err != nil || r.Scheme != "http" || !isLoopback(r.Hostname()) {
+			return false
+		}
+		r.Host = net.JoinHostPort(r.Hostname(), u.Port())
+		return r.String() == uri // so everything but the port is the same
+	})
 }
 
 // Host returns where an unregistered client's identity comes from.

@@ -22,11 +22,19 @@ const (
 
 var errClient = &oauthError{Status: http.StatusUnauthorized, Code: "invalid_client", Description: "client authentication failed"}
 
-// authenticateClient identifies the agent behind a request.
+// authenticateClient identifies the agent behind a request. A public client only
+// says who it is. What protects its codes and tokens is that they are secret.
 func (s *Server) authenticateClient(ctx context.Context, form url.Values) (*Client, error) {
-	client, err := s.claimedClient(ctx, form.Get("client_assertion"))
+	id, asserted := form.Get("client_id"), form.Has("client_assertion") || form.Has("client_assertion_type")
+	if asserted {
+		id = assertedID(form.Get("client_assertion"))
+	}
+	client, err := s.claimedClient(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if !asserted && client != nil && client.Public {
+		return client, nil
 	}
 	err = s.authenticate(ctx, form, func(id string) (jose.JSONWebKeySet, bool) {
 		if client == nil || client.ID != id {
@@ -40,19 +48,24 @@ func (s *Server) authenticateClient(ctx context.Context, form url.Values) (*Clie
 	return client, nil
 }
 
-// claimedClient looks up the client an assertion says it is from, before that
-// is verified. An unregistered client is looked up on its site only if a user
-// has already approved it, so strangers cannot make this server send requests.
-func (s *Server) claimedClient(ctx context.Context, raw string) (*Client, error) {
+// assertedID returns the client an assertion says it is from, before that is
+// verified, or "" if it is malformed. Then authenticate gives the reason.
+func assertedID(raw string) string {
 	parsed, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.ES256})
 	if err != nil {
-		return nil, nil // authenticate gives the reason
+		return ""
 	}
 	var claims jwt.Claims
 	if err := parsed.UnsafeClaimsWithoutVerification(&claims); err != nil {
-		return nil, nil
+		return ""
 	}
-	id := claims.Subject
+	return claims.Subject
+}
+
+// claimedClient looks up the client a request says it is from, before that is
+// verified. An unregistered client is looked up on its site only if a user has
+// already approved it, so strangers cannot make this server send requests.
+func (s *Server) claimedClient(ctx context.Context, id string) (*Client, error) {
 	if s.cfg.client(id) == nil {
 		if !isDocumentURL(id) {
 			return nil, nil // neither registered nor self-published

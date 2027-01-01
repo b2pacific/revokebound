@@ -25,4 +25,5 @@ same property but is hard to run behind ordinary proxies.
 **Refresh tokens** are bound to the client's own key instead, as RFC 9449,
 section 5, describes for confidential clients. They are not rotated: rotation
 detects theft, but the stolen token cannot be used without the client's key, and
-one lost response would cost the agent its grant.
+one lost response would cost the agent its grant. Clients without a key are
+different, see [decision 12](0012-public-clients.md).

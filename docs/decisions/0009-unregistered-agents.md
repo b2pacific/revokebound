@@ -7,7 +7,8 @@ in advance: the client ID is an HTTPS URL, and the client's metadata is served
 there. We follow draft-ietf-oauth-client-id-metadata-document-03 and narrow it:
 
 - Only agents that authenticate with a private key, published inline in `jwks`.
-  Public clients and `jwks_uri` are refused, so some valid agents will not work.
+  `jwks_uri` is refused, so some valid agents will not work. Public clients need
+  another setting, see [decision 12](0012-public-clients.md).
 - Redirect addresses must be on the agent's own origin, or loopback.
 - They get at most the permissions in `unregistered_scopes`, and cannot delegate.
 - The consent page says that the agent is not registered and shows its host name,

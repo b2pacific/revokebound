@@ -47,7 +47,8 @@ lost, a running write is cut off 10 seconds after its call began.
   page where users see what was done in their name
 - **Operations:** signing key rotation
 - **Optional:** login through an OpenID Connect provider, and agents that publish
-  their own metadata instead of registering
+  their own metadata instead of registering, including clients without a key such
+  as Claude Code and VS Code
 
 ## Quick start
 
@@ -57,6 +58,7 @@ You need Docker with Compose, and ports 9400 to 9402 free.
 make demo            # a scripted agent and a scripted user
 make demo-browser    # you are the user: log in and decide in your browser
 make demo-injection  # an agent that obeys instructions planted in a note
+make demo-connect    # let your own MCP client connect, such as Claude Code
 make demo-audit      # check the audit log's hash chain
 make demo-down       # stop, and delete the demo's data and secrets
 ```

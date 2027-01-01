@@ -168,12 +168,14 @@ func TestClientDocumentRefusals(t *testing.T) {
 				site.doc[k] = v
 			}
 			change(site.doc)
-			if _, err := h.documents.get(context.Background(), documentID); !errors.Is(err, errNoClient) {
+			clear(h.documents.cache)
+			if _, err := h.client(context.Background(), documentID); !errors.Is(err, errNoClient) {
 				t.Errorf("err = %v", err)
 			}
 		})
 	}
 	site.doc = good
+	clear(h.documents.cache)
 	site.status.Store(http.StatusFound)
 	site.hits.Store(0)
 	if _, err := h.documents.get(context.Background(), documentID); !errors.Is(err, errNoClient) || site.hits.Load() != 1 {

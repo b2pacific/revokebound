@@ -153,7 +153,7 @@ func (s *Server) accept(ctx context.Context, tx pgx.Tx, x *exchangeRequest) (_ *
 	if err != nil {
 		return nil, nil, err
 	}
-	resp.RefreshToken, err = newRefreshToken(ctx, tx, child.id)
+	resp.RefreshToken, err = newRefreshToken(ctx, tx, x.client, child.id, x.jkt)
 	return resp, nil, err
 }
 

@@ -21,6 +21,10 @@ type serverMetadata struct {
 // what is implemented.
 func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*") // public information
+	clientAuth := []string{"private_key_jwt"}
+	if s.cfg.UnregisteredPublic {
+		clientAuth = append(clientAuth, "none")
+	}
 	meta := serverMetadata{DPoPAlgorithms: []string{dpop.Algorithm},
 		TokenExchange: map[string][]string{"subject_token_types_supported": {token.TypeURI}, "requested_token_types_supported": {token.TypeURI}},
 		AuthServerMeta: oauthex.AuthServerMeta{
@@ -33,12 +37,12 @@ func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 			IntrospectionEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
 			IntrospectionEndpointAuthSigningAlgValuesSupported: []string{"ES256"},
 			RevocationEndpoint:                              s.cfg.Issuer + "/revoke",
-			RevocationEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
+			RevocationEndpointAuthMethodsSupported:          clientAuth,
 			RevocationEndpointAuthSigningAlgValuesSupported: []string{"ES256"},
 			ResponseTypesSupported:                          []string{"code"},
 			GrantTypesSupported:                             []string{"authorization_code", "refresh_token", exchangeGrantType},
 			CodeChallengeMethodsSupported:                   []string{"S256"},
-			TokenEndpointAuthMethodsSupported:               []string{"private_key_jwt"},
+			TokenEndpointAuthMethodsSupported:               clientAuth,
 			TokenEndpointAuthSigningAlgValuesSupported:      []string{"ES256"},
 			AuthorizationResponseIssParameterSupported:      true,
 		}}
